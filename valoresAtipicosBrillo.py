@@ -1,138 +1,375 @@
-# Importación de librerías necesarias
+# ==========================================
+# IMPORTACIÓN DE LIBRERÍAS
+# ==========================================
 
-import os                          # Permite trabajar con archivos y carpetas
-import pandas as pd                # Manejo de tablas y datos
-import pydicom                     # Lectura de imágenes médicas DICOM
-import numpy as np                 # Cálculos numéricos
-import matplotlib.pyplot as plt    # Creación de gráficos
-from tqdm import tqdm              # Barra de progreso para bucles largos
+import os
+import pandas as pd
+import pydicom
+import numpy as np
+import matplotlib.pyplot as plt
+from tqdm import tqdm
 
+# ==========================================
+# CARPETA DEL DATASET
+# ==========================================
 
-# Carpeta que contiene las imágenes DICOM del dataset RSNA
 IMG_DIR = "/kaggle/input/competitions/rsna-pneumonia-detection-challenge/stage_2_train_images"
 
+# ==========================================
+# EXTRACCIÓN DE CARACTERÍSTICAS
+# ==========================================
 
-# Lista donde se almacenarán los resultados
-# Cada elemento tendrá:
-# [patientId, intensidad_media]
 datos = []
 
-
-# Recorrer todas las imágenes del dataset
 for file in tqdm(os.listdir(IMG_DIR)):
 
-    # Procesar únicamente archivos DICOM
-    if file.endswith(".dcm"):
+    if not file.endswith(".dcm"):
+        continue
 
-        # Obtener el identificador del paciente
-        # Eliminamos la extensión ".dcm"
-        patient_id = file[:-4]
+    patient_id = file[:-4]
 
-        # Leer la imagen DICOM y extraer la matriz de píxeles
-        img = pydicom.dcmread(
-            os.path.join(IMG_DIR, file)
-        ).pixel_array
+    img = pydicom.dcmread(
+        os.path.join(IMG_DIR, file)
+    ).pixel_array
 
-        # Calcular la intensidad media de los píxeles
-        # Es el promedio de todos los valores de gris de la imagen
-        intensidad_media = img.mean()
+    # Intensidad media
+    intensidad_media = img.mean()
 
-        # Guardar el identificador y la intensidad media
-        datos.append([patient_id, intensidad_media])
+    # Fondo negro (%)
+    porcentaje_negro = np.mean(img < 10) * 100
 
+    datos.append([
+        patient_id,
+        intensidad_media,
+        porcentaje_negro
+    ])
 
-# Convertir los resultados en un DataFrame
+# ==========================================
+# CREACIÓN DEL DATAFRAME
+# ==========================================
+
 df_int = pd.DataFrame(
     datos,
-    columns=["patientId", "intensidad_media"]
+    columns=[
+        "patientId",
+        "intensidad_media",
+        "porcentaje_negro"
+    ]
 )
 
+# ==========================================
+# ESTADÍSTICAS DESCRIPTIVAS
+# ==========================================
 
-# Mostrar estadísticas descriptivas básicas
-print("\n=== Estadísticas descriptivas ===")
+print("\n=== INTENSIDAD MEDIA ===")
 print(df_int["intensidad_media"].describe())
 
+print("\n=== PORCENTAJE DE FONDO NEGRO ===")
+print(df_int["porcentaje_negro"].describe())
 
-# -----------------------------
-# DETECCIÓN DE VALORES ATÍPICOS
-# MEDIANTE EL MÉTODO IQR
-# -----------------------------
+# ==========================================
+# DETECCIÓN DE OUTLIERS (IQR)
+# ==========================================
 
-# Primer cuartil (25% de los datos)
 Q1 = df_int["intensidad_media"].quantile(0.25)
-
-# Tercer cuartil (75% de los datos)
 Q3 = df_int["intensidad_media"].quantile(0.75)
 
-# Rango intercuartílico
 IQR = Q3 - Q1
 
-# Límite inferior para detectar outliers
 lim_inf = Q1 - 1.5 * IQR
-
-# Límite superior para detectar outliers
 lim_sup = Q3 + 1.5 * IQR
 
-
-# Seleccionar imágenes con intensidad media fuera de los límites
 outliers = df_int[
     (df_int["intensidad_media"] < lim_inf) |
     (df_int["intensidad_media"] > lim_sup)
 ]
 
+print("\n=== DETECCIÓN DE OUTLIERS ===")
+print(f"Límite inferior: {lim_inf:.2f}")
+print(f"Límite superior: {lim_sup:.2f}")
+print(f"Número de outliers: {len(outliers)}")
 
-# Mostrar información de los valores atípicos
-print(f"\nLímite inferior IQR: {lim_inf:.2f}")
-print(f"Límite superior IQR: {lim_sup:.2f}")
-print(f"Número de valores atípicos: {len(outliers)}")
+# ==========================================
+# OUTLIERS OSCUROS Y BRILLANTES
+# ==========================================
 
+outliers_inferiores = outliers[
+    outliers["intensidad_media"] < lim_inf
+].sort_values("intensidad_media")
 
-# -----------------------------
+outliers_superiores = outliers[
+    outliers["intensidad_media"] > lim_sup
+].sort_values(
+    "intensidad_media",
+    ascending=False
+)
+
+print("\n=== OUTLIERS MÁS OSCUROS ===")
+print(
+    outliers_inferiores[
+        ["patientId",
+         "intensidad_media",
+         "porcentaje_negro"]
+    ].head(10)
+)
+
+print("\n=== OUTLIERS MÁS BRILLANTES ===")
+print(
+    outliers_superiores[
+        ["patientId",
+         "intensidad_media",
+         "porcentaje_negro"]
+    ].head(10)
+)
+
+# ==========================================
 # HISTOGRAMA
-# -----------------------------
+# ==========================================
 
-# Crear figura
 plt.figure(figsize=(10, 6))
 
-# Dibujar distribución de intensidades medias
 plt.hist(
     df_int["intensidad_media"],
     bins=50,
     edgecolor="black"
 )
 
-# Dibujar línea del límite inferior IQR
 plt.axvline(
     lim_inf,
     color="red",
     linestyle="--",
     linewidth=2,
-    label=f"Inferior ({lim_inf:.2f})"
+    label=f"Límite inferior ({lim_inf:.2f})"
 )
 
-# Dibujar línea del límite superior IQR
 plt.axvline(
     lim_sup,
     color="red",
     linestyle="--",
     linewidth=2,
-    label=f"Superior ({lim_sup:.2f})"
+    label=f"Límite superior ({lim_sup:.2f})"
 )
 
-# Título del gráfico
-plt.title("Distribución de la intensidad media de las radiografías")
+plt.title(
+    "Distribución de la intensidad media de las radiografías"
+)
 
-# Etiqueta del eje X
 plt.xlabel("Intensidad media")
-
-# Etiqueta del eje Y
 plt.ylabel("Número de imágenes")
 
-# Mostrar leyenda
 plt.legend()
-
-# Añadir cuadrícula para facilitar la lectura
 plt.grid(alpha=0.3)
 
-# Mostrar gráfico
+plt.show()
+
+# ==========================================
+# BOXPLOT DE INTENSIDAD MEDIA
+# ==========================================
+
+plt.figure(figsize=(8, 6))
+
+plt.boxplot(
+    df_int["intensidad_media"],
+    vert=True,
+    patch_artist=True,
+    boxprops=dict(facecolor="lightblue"),
+    medianprops=dict(color="red", linewidth=2)
+)
+
+plt.axhline(
+    lim_inf,
+    color="orange",
+    linestyle="--",
+    linewidth=2,
+    label=f"Límite inferior ({lim_inf:.2f})"
+)
+
+plt.axhline(
+    lim_sup,
+    color="orange",
+    linestyle="--",
+    linewidth=2,
+    label=f"Límite superior ({lim_sup:.2f})"
+)
+
+plt.ylabel("Intensidad media")
+plt.title("Boxplot de la intensidad media de las radiografías")
+
+plt.legend()
+
+plt.grid(alpha=0.3)
+
+plt.show()
+# ==========================================
+# ANÁLISIS DE FONDO NEGRO
+# ==========================================
+
+media_dataset = (
+    df_int["porcentaje_negro"].mean()
+)
+
+media_outliers_oscuros = (
+    outliers_inferiores["porcentaje_negro"].mean()
+)
+
+print("\n=== ANÁLISIS DE FONDO NEGRO ===")
+
+print(
+    f"Fondo negro medio del dataset: "
+    f"{media_dataset:.2f}%"
+)
+
+print(
+    f"Fondo negro medio de los outliers oscuros: "
+    f"{media_outliers_oscuros:.2f}%"
+)
+
+if media_outliers_oscuros > media_dataset * 1.5:
+
+    print(
+        "\nLos outliers oscuros presentan "
+        "mucho más fondo negro que el conjunto "
+        "general de imágenes."
+    )
+
+    print(
+        "La baja intensidad media podría estar "
+        "influida por el encuadre y no solo por "
+        "las características radiológicas."
+    )
+
+else:
+
+    print(
+        "\nEl fondo negro no parece explicar "
+        "por sí solo los outliers detectados."
+    )
+    # ==========================================
+# INTERPRETACIÓN AUTOMÁTICA
+# ==========================================
+
+print("\n=== INTERPRETACIÓN AUTOMÁTICA ===")
+
+porcentaje_outliers = (
+    len(outliers) / len(df_int)
+) * 100
+
+print(
+    f"Outliers detectados: {len(outliers)} "
+    f"({porcentaje_outliers:.2f}% del dataset)"
+)
+
+fondo_dataset = (
+    df_int["porcentaje_negro"].mean()
+)
+
+fondo_outliers = (
+    outliers_inferiores["porcentaje_negro"].mean()
+)
+
+print(
+    f"Fondo negro medio del dataset: "
+    f"{fondo_dataset:.2f}%"
+)
+
+print(
+    f"Fondo negro medio de los outliers oscuros: "
+    f"{fondo_outliers:.2f}%"
+)
+
+if fondo_outliers > fondo_dataset * 1.5:
+
+    print(
+        "\nLos outliers oscuros presentan una "
+        "cantidad significativamente mayor "
+        "de fondo negro."
+    )
+
+    print(
+        "Esto sugiere que parte de la reducción "
+        "de intensidad media está influida por "
+        "el encuadre de la imagen."
+    )
+
+    print(
+        "Por tanto, los valores atípicos detectados "
+        "no deben considerarse automáticamente "
+        "errores de adquisición."
+    )
+
+else:
+
+    print(
+        "\nLos valores atípicos no parecen "
+        "estar explicados únicamente por "
+        "el fondo negro."
+    )
+
+    print(
+        "Podrían estar relacionados con "
+        "diferencias de exposición, contraste "
+        "o condiciones de adquisición."
+    )
+    # ==========================================
+# VISUALIZACIÓN DE OUTLIERS
+# ==========================================
+
+ejemplos = pd.concat([
+    outliers_inferiores.head(4),
+    outliers_superiores.head(4)
+]).reset_index(drop=True)
+
+n = len(ejemplos)
+
+fig, axes = plt.subplots(
+    2,
+    4,
+    figsize=(16, 8)
+)
+
+for ax, (_, row) in zip(
+    axes.flat,
+    ejemplos.iterrows()
+):
+
+    patient_id = row["patientId"]
+
+    img = pydicom.dcmread(
+        os.path.join(
+            IMG_DIR,
+            f"{patient_id}.dcm"
+        )
+    ).pixel_array
+
+    tipo = (
+        "Oscuro"
+        if row["intensidad_media"] < lim_inf
+        else "Brillante"
+    )
+
+    ax.imshow(
+        img,
+        cmap="gray"
+    )
+
+    ax.set_title(
+        f"{tipo}\n"
+        f"I={row['intensidad_media']:.1f}\n"
+        f"N={row['porcentaje_negro']:.1f}%",
+        fontsize=8
+    )
+
+    ax.axis("off")
+
+# Ocultar subgráficos vacíos
+for ax in axes.flat[n:]:
+    ax.axis("off")
+
+plt.suptitle(
+    "Inspección visual de los valores atípicos",
+    fontsize=14
+)
+
+plt.tight_layout()
+
 plt.show()
