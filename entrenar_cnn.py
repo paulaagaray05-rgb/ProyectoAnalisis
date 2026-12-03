@@ -1,35 +1,63 @@
-import os, time, json, random
+import os, sys, time, json, random
+from multiprocessing import Pool
 import numpy as np
+import pandas as pd
 import torch, torch.nn as nn
 from sklearn.metrics import roc_auc_score, roc_curve, confusion_matrix, f1_score
-import matplotlib
-matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+
+# Reutilizamos tu función de normalizar_224.py
+sys.path.insert(0, "/kaggle/working/ProyectoAnalisis")
+from normalizar_224 import leer_y_redimensionar_224
 
 # ================== CONFIGURACIÓN ==================
 SEED = 42
+DATA_DIR = "/kaggle/input/competitions/rsna-pneumonia-detection-challenge"
+IMG_DIR = os.path.join(DATA_DIR, "stage_2_train_images")
 OUT_DIR = "/kaggle/working"
 MAX_EPOCHS = 20
-MAX_MINUTES = 10        # tope de tiempo de entrenamiento
+MAX_MINUTES = 10        # tope de tiempo de ENTRENAMIENTO (la carga de datos no cuenta)
 BATCH_SIZE = 64
 LR = 1e-3
 WEIGHT_DECAY = 1e-4
-PATIENCE = 4            # épocas sin mejorar el AUC de validación antes de parar
+PATIENCE = 4
 # ===================================================
 
 random.seed(SEED); np.random.seed(SEED); torch.manual_seed(SEED)
+
+
+# ---------- Datos: se leen de los CSV de dividir_datos.py ----------
+def cargar(nombre):
+    """Devuelve X (N,224,224) uint8 e y (N,). La primera vez lee los DICOM y guarda una caché .npy."""
+    df = pd.read_csv(f"{OUT_DIR}/{nombre}.csv")
+    y = df["Target"].values.astype(np.int64)
+    ruta_x = f"{OUT_DIR}/X_{nombre}.npy"
+    if os.path.exists(ruta_x):
+        X = np.load(ruta_x)
+    else:
+        paths = [os.path.join(IMG_DIR, f"{pid}.dcm") for pid in df["patientId"]]
+        t = time.time()
+        with Pool(os.cpu_count()) as pool:                      # lectura en paralelo
+            X = np.stack(pool.map(leer_y_redimensionar_224, paths, chunksize=64))
+        np.save(ruta_x, X)
+        print(f"{nombre}: {len(X)} imágenes leídas en {(time.time()-t)/60:.1f} min (caché guardada)")
+    return X, y
+
+# Primero se cargan en CPU (antes de tocar la GPU) y luego se mueven
+Xtr_np, ytr_np = cargar("train")
+Xva_np, yva_np = cargar("val")
+Xte_np, yte_np = cargar("test")
+
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 usar_amp = device.type == "cuda"
 print("Dispositivo:", device, torch.cuda.get_device_name(0) if usar_amp else "(sin GPU: será más lento)")
 
+def a_tensor(X, y):
+    return torch.from_numpy(X).unsqueeze(1).to(device), torch.from_numpy(y).float().to(device)
 
-# ---------- Datos ----------
-def cargar(nombre):
-    X = torch.from_numpy(np.load(f"{OUT_DIR}/X_{nombre}.npy")).unsqueeze(1)   # (N, 1, 224, 224) uint8
-    y = torch.from_numpy(np.load(f"{OUT_DIR}/y_{nombre}.npy")).float()
-    return X.to(device), y.to(device)
-
-Xtr, ytr = cargar("train"); Xva, yva = cargar("val"); Xte, yte = cargar("test")
+Xtr, ytr = a_tensor(Xtr_np, ytr_np)
+Xva, yva = a_tensor(Xva_np, yva_np)
+Xte, yte = a_tensor(Xte_np, yte_np)
 print(f"train {tuple(Xtr.shape)} | val {tuple(Xva.shape)} | test {tuple(Xte.shape)}")
 
 def lotes(X, y, batch, barajar):
