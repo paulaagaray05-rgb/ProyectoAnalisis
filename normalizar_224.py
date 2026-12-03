@@ -72,12 +72,12 @@ def main():
         ax.axis("off")
 
     axes[2].hist(t_scratch[0].flatten().numpy(), bins=50, color="steelblue")
-    axes[2].set_title("Normalizado [0, 1]\n(CNN desde cero)")
+    axes[2].set_title("Normalizado [0, 1]")
     axes[2].set_xlabel("Valor del píxel")
     axes[2].set_ylabel("Nº de píxeles")
 
     axes[3].hist(t_transfer[0].flatten().numpy(), bins=50, color="darkorange")
-    axes[3].set_title("Normalizado ImageNet\n(ResNet50, canal 0)")
+    axes[3].set_title("Normalizado con media y desviación de ImageNet")
     axes[3].set_xlabel("Valor del píxel")
 
     plt.suptitle("Preprocesado: redimensionado y normalización", fontsize=12)
