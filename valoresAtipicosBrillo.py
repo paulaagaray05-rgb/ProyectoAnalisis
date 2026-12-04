@@ -1,10 +1,11 @@
+# src/analysis/outliers.py
+
 import os
 import pandas as pd
 import pydicom
 import numpy as np
 import matplotlib.pyplot as plt
 from tqdm import tqdm
-from sklearn.model_selection import train_test_split
 
 # ==================================================
 # RUTAS
@@ -17,11 +18,6 @@ IMG_DIR = os.path.join(
     "stage_2_train_images"
 )
 
-LABELS_PATH = os.path.join(
-    DATA_DIR,
-    "stage_2_train_labels.csv"
-)
-
 # ==================================================
 # CARGA DEL DATASET
 # ==================================================
@@ -30,7 +26,10 @@ def cargar_dataset():
 
     datos = []
 
-    for file in tqdm(os.listdir(IMG_DIR)):
+    for file in tqdm(
+        os.listdir(IMG_DIR),
+        desc="Leyendo DICOM"
+    ):
 
         if not file.endswith(".dcm"):
             continue
@@ -38,15 +37,16 @@ def cargar_dataset():
         patient_id = file[:-4]
 
         ds = pydicom.dcmread(
-            os.path.join(IMG_DIR, file),
-            stop_before_pixels=False
+            os.path.join(
+                IMG_DIR,
+                file
+            )
         )
 
         img = ds.pixel_array
 
         datos.append([
             patient_id,
-            ds.get("ViewPosition", "Unknown"),
             img.mean(),
             np.mean(img < 10) * 100
         ])
@@ -55,36 +55,52 @@ def cargar_dataset():
         datos,
         columns=[
             "patientId",
-            "ViewPosition",
             "intensidad_media",
             "porcentaje_negro"
         ]
     )
 
-    labels = pd.read_csv(LABELS_PATH)
-
-    labels = (
-        labels.groupby("patientId")["Target"]
-        .max()
-        .reset_index()
-    )
-
-    df = df.merge(
-        labels,
-        on="patientId",
-        how="inner"
-    )
-
     return df
 
 # ==================================================
-# OUTLIERS
+# ESTADÍSTICAS DESCRIPTIVAS
+# ==================================================
+
+def mostrar_estadisticas(df):
+
+    print(
+        "\n=== INTENSIDAD MEDIA ==="
+    )
+
+    print(
+        df["intensidad_media"]
+        .describe()
+    )
+
+    print(
+        "\n=== FONDO NEGRO (%) ==="
+    )
+
+    print(
+        df["porcentaje_negro"]
+        .describe()
+    )
+
+# ==================================================
+# DETECCIÓN DE OUTLIERS
 # ==================================================
 
 def detectar_outliers(df):
 
-    q1 = df["intensidad_media"].quantile(0.25)
-    q3 = df["intensidad_media"].quantile(0.75)
+    q1 = (
+        df["intensidad_media"]
+        .quantile(0.25)
+    )
+
+    q3 = (
+        df["intensidad_media"]
+        .quantile(0.75)
+    )
 
     iqr = q3 - q1
 
@@ -96,113 +112,189 @@ def detectar_outliers(df):
         (df["intensidad_media"] > lim_sup)
     ]
 
+    print(
+        "\n=== OUTLIERS ==="
+    )
+
+    print(
+        f"Límite inferior: "
+        f"{lim_inf:.2f}"
+    )
+
+    print(
+        f"Límite superior: "
+        f"{lim_sup:.2f}"
+    )
+
+    print(
+        f"Outliers detectados: "
+        f"{len(outliers)}"
+    )
+
     return outliers, lim_inf, lim_sup
 
 # ==================================================
-# AP / PA
+# HISTOGRAMA
 # ==================================================
 
-def analizar_ap_pa(df):
+def mostrar_histograma(
+    df,
+    lim_inf,
+    lim_sup
+):
 
-    print("\n=== DISTRIBUCIÓN AP/PA ===")
-
-    print(
-        df["ViewPosition"]
-        .value_counts()
+    plt.figure(
+        figsize=(10,6)
     )
 
-    print(
-        "\n=== INTENSIDAD MEDIA POR AP/PA ==="
+    plt.hist(
+        df["intensidad_media"],
+        bins=50,
+        edgecolor="black"
     )
 
-    print(
-        df.groupby("ViewPosition")
-        ["intensidad_media"]
-        .describe()
+    plt.axvline(
+        lim_inf,
+        color="red",
+        linestyle="--",
+        label="Límite inferior"
     )
 
-# ==================================================
-# SESGO AP/PA Y NEUMONÍA
-# ==================================================
-
-def analizar_sesgo(df):
-
-    print(
-        "\n=== NEUMONÍA POR PROYECCIÓN ==="
-    )
-
-    tabla = pd.crosstab(
-        df["ViewPosition"],
-        df["Target"]
-    )
-
-    print(tabla)
-
-    porcentajes = pd.crosstab(
-        df["ViewPosition"],
-        df["Target"],
-        normalize="index"
-    ) * 100
-
-    print(
-        "\n=== PORCENTAJES ==="
-    )
-
-    print(
-        porcentajes.round(2)
-    )
-
-    porcentajes.plot(
-        kind="bar",
-        stacked=True,
-        figsize=(7,5)
+    plt.axvline(
+        lim_sup,
+        color="red",
+        linestyle="--",
+        label="Límite superior"
     )
 
     plt.title(
-        "Neumonía según AP y PA"
+        "Distribución de intensidad media"
     )
 
-    plt.ylabel("%")
+    plt.xlabel(
+        "Intensidad media"
+    )
+
+    plt.ylabel(
+        "Número de imágenes"
+    )
+
+    plt.legend()
 
     plt.tight_layout()
     plt.show()
 
 # ==================================================
-# OUTLIERS
+# BOXPLOT
 # ==================================================
 
-def interpretar(df, outliers, lim_inf):
+def mostrar_boxplot(df):
 
-    fondo_total = (
-        df["porcentaje_negro"].mean()
+    plt.figure(
+        figsize=(6,5)
     )
 
-    fondo_outliers = (
-        outliers[
-            outliers["intensidad_media"] < lim_inf
-        ]["porcentaje_negro"]
+    plt.boxplot(
+        df["intensidad_media"],
+        patch_artist=True
+    )
+
+    plt.title(
+        "Boxplot de intensidad media"
+    )
+
+    plt.ylabel(
+        "Intensidad media"
+    )
+
+    plt.tight_layout()
+    plt.show()
+
+# ==================================================
+# INTERPRETACIÓN
+# ==================================================
+
+def interpretar_outliers(
+    df,
+    outliers,
+    lim_inf
+):
+
+    oscuros = outliers[
+        outliers["intensidad_media"] < lim_inf
+    ]
+
+    fondo_dataset = (
+        df["porcentaje_negro"]
         .mean()
     )
 
+    fondo_oscuros = (
+        oscuros["porcentaje_negro"]
+        .mean()
+    )
+
+    porcentaje_outliers = (
+        len(outliers) /
+        len(df)
+    ) * 100
+
     print(
-        f"\nFondo negro dataset: "
-        f"{fondo_total:.2f}%"
+        "\n=== INTERPRETACIÓN ==="
     )
 
     print(
-        f"Fondo negro outliers: "
-        f"{fondo_outliers:.2f}%"
+        f"Porcentaje de outliers: "
+        f"{porcentaje_outliers:.2f}%"
     )
 
+    print(
+        f"Fondo negro dataset: "
+        f"{fondo_dataset:.2f}%"
+    )
+
+    print(
+        f"Fondo negro outliers oscuros: "
+        f"{fondo_oscuros:.2f}%"
+    )
+
+    if fondo_oscuros > fondo_dataset * 1.5:
+
+        print(
+            "\nLos valores atípicos "
+            "parecen estar influenciados "
+            "por el encuadre y la cantidad "
+            "de fondo negro."
+        )
+
+    else:
+
+        print(
+            "\nEl fondo negro no explica "
+            "por sí solo los valores atípicos."
+        )
+
 # ==================================================
-# VISUALIZACIÓN OUTLIERS
+# VISUALIZACIÓN DE OUTLIERS
 # ==================================================
 
-def mostrar_outliers(df, lim_inf, lim_sup):
+def mostrar_outliers(
+    df,
+    lim_inf,
+    lim_sup
+):
+
+    oscuros = df[
+        df["intensidad_media"] < lim_inf
+    ].head(4)
+
+    brillantes = df[
+        df["intensidad_media"] > lim_sup
+    ].head(4)
 
     ejemplos = pd.concat([
-        df[df["intensidad_media"] < lim_inf].head(4),
-        df[df["intensidad_media"] > lim_sup].head(4)
+        oscuros,
+        brillantes
     ])
 
     fig, axes = plt.subplots(
@@ -229,139 +321,51 @@ def mostrar_outliers(df, lim_inf, lim_sup):
         )
 
         ax.set_title(
-            f"{row['ViewPosition']}\n"
-            f"I={row['intensidad_media']:.1f}"
+            f"I={row['intensidad_media']:.1f}\n"
+            f"N={row['porcentaje_negro']:.1f}%"
         )
 
         ax.axis("off")
+
+    plt.suptitle(
+        "Radiografías con intensidad atípica"
+    )
 
     plt.tight_layout()
     plt.show()
 
 # ==================================================
-# PARTICIÓN ESTRATIFICADA
-# ==================================================
-
-def dividir_dataset(df):
-
-    df["estrato"] = (
-        df["Target"].astype(str)
-        + "_"
-        + df["ViewPosition"]
-    )
-
-    train_df, temp_df = train_test_split(
-        df,
-        test_size=0.30,
-        random_state=42,
-        stratify=df["estrato"]
-    )
-
-    val_df, test_df = train_test_split(
-        temp_df,
-        test_size=0.50,
-        random_state=42,
-        stratify=temp_df["estrato"]
-    )
-
-    return train_df, val_df, test_df
-
-# ==================================================
-# COMPROBACIÓN DE FUGAS DE DATOS
-# ==================================================
-
-def comprobar_fugas(train_df, val_df, test_df):
-
-    train_ids = set(train_df["patientId"])
-    val_ids = set(val_df["patientId"])
-    test_ids = set(test_df["patientId"])
-
-    fuga_train_val = len(
-        train_ids.intersection(val_ids)
-    )
-
-    fuga_train_test = len(
-        train_ids.intersection(test_ids)
-    )
-
-    fuga_val_test = len(
-        val_ids.intersection(test_ids)
-    )
-
-    print(
-        "\n=== COMPROBACIÓN DE FUGAS ==="
-    )
-
-    print(
-        f"Train-Val: {fuga_train_val}"
-    )
-
-    print(
-        f"Train-Test: {fuga_train_test}"
-    )
-
-    print(
-        f"Val-Test: {fuga_val_test}"
-    )
-
-    if (
-        fuga_train_val == 0 and
-        fuga_train_test == 0 and
-        fuga_val_test == 0
-    ):
-        print(
-            "✅ No se detectan fugas de pacientes."
-        )
-
-# ==================================================
 # MAIN
 # ==================================================
 
-df = cargar_dataset()
+def main():
 
-outliers, lim_inf, lim_sup = detectar_outliers(df)
+    df = cargar_dataset()
 
-analizar_ap_pa(df)
+    mostrar_estadisticas(df)
 
-analizar_sesgo(df)
+    outliers, lim_inf, lim_sup = detectar_outliers(df)
 
-interpretar(
-    df,
-    outliers,
-    lim_inf
-)
+    mostrar_histograma(
+        df,
+        lim_inf,
+        lim_sup
+    )
 
-mostrar_outliers(
-    df,
-    lim_inf,
-    lim_sup
-)
+    mostrar_boxplot(df)
 
-train_df, val_df, test_df = dividir_dataset(df)
+    interpretar_outliers(
+        df,
+        outliers,
+        lim_inf
+    )
 
-comprobar_fugas(
-    train_df,
-    val_df,
-    test_df
-)
+    mostrar_outliers(
+        df,
+        lim_inf,
+        lim_sup
+    )
 
-print("\n=== TAMAÑOS ===")
+if __name__ == "__main__":
 
-print("Train:", len(train_df))
-print("Validation:", len(val_df))
-print("Test:", len(test_df))
-
-train_df.to_csv(
-    "/kaggle/working/train.csv",
-    index=False
-)
-
-val_df.to_csv(
-    "/kaggle/working/validation.csv",
-    index=False
-)
-
-test_df.to_csv(
-    "/kaggle/working/test.csv",
-    index=False
-)
+    main()
