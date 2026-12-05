@@ -308,14 +308,14 @@ def mostrar_extremos(
 ):
 
     extremos = pd.concat([
-        df.nsmallest(2, variable),
-        df.nlargest(2, variable)
+        df.nsmallest(4, variable),
+        df.nlargest(4, variable)
     ])
 
     fig, axes = plt.subplots(
         2,
         4,
-        figsize=(14, 7)
+        figsize=(12, 4)
     )
 
     for ax, (_, row) in zip(
