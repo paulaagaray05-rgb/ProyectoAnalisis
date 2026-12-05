@@ -1,5 +1,4 @@
 import os
-
 import numpy as np
 import pandas as pd
 import pydicom
@@ -73,8 +72,14 @@ def cargar_dataset():
             np.var(lap)
         )
 
+        view_position = ds.get(
+            "ViewPosition",
+            "Unknown"
+        )
+
         datos.append([
             patient_id,
+            view_position,
             intensidad_media,
             contraste,
             porcentaje_negro,
@@ -85,6 +90,7 @@ def cargar_dataset():
         datos,
         columns=[
             "patientId",
+            "ViewPosition",
             "intensidad_media",
             "contraste",
             "porcentaje_negro",
@@ -113,8 +119,7 @@ def mostrar_estadisticas(df):
         )
 
         print(
-            df[variable]
-            .describe()
+            df[variable].describe()
         )
 
 
@@ -137,8 +142,7 @@ def detectar_outliers(
 
     outliers = df[
         (df[variable] < lim_inf)
-        |
-        (df[variable] > lim_sup)
+        | (df[variable] > lim_sup)
     ]
 
     print(
@@ -175,9 +179,7 @@ def mostrar_histograma(
     lim_sup
 ):
 
-    plt.figure(
-        figsize=(10, 6)
-    )
+    plt.figure(figsize=(10, 6))
 
     plt.hist(
         df[variable],
@@ -237,7 +239,9 @@ def mostrar_boxplot(
         f"Boxplot de {variable}"
     )
 
-    plt.ylabel(variable)
+    plt.ylabel(
+        variable
+    )
 
     plt.tight_layout()
     plt.show()
@@ -257,6 +261,9 @@ def interpretar_intensidad(
         outliers["intensidad_media"]
         < lim_inf
     ]
+
+    if len(oscuros) == 0:
+        return
 
     fondo_dataset = (
         df["porcentaje_negro"]
@@ -282,17 +289,14 @@ def interpretar_intensidad(
         f"{fondo_oscuros:.2f}%"
     )
 
-    if (
-        len(oscuros) > 0
-        and
-        fondo_oscuros >
-        fondo_dataset * 1.5
-    ):
+    if fondo_oscuros > fondo_dataset * 1.5:
+
         print(
             "\nLos outliers parecen influenciados por el fondo negro."
         )
 
     else:
+
         print(
             "\nEl fondo negro no explica por sí solo los outliers."
         )
@@ -315,7 +319,7 @@ def mostrar_extremos(
     fig, axes = plt.subplots(
         2,
         4,
-        figsize=(12, 4)
+        figsize=(14, 7)
     )
 
     for ax, (_, row) in zip(
@@ -350,14 +354,26 @@ def mostrar_extremos(
 
 
 # ==================================================
-# MAIN
+# ANALIZAR GRUPO
 # ==================================================
 
-def main():
+def analizar_grupo(
+    nombre,
+    df
+):
 
-    df = cargar_dataset()
+    print("\n")
+    print("=" * 70)
+    print(nombre)
+    print("=" * 70)
 
-    mostrar_estadisticas(df)
+    print(
+        f"Número de imágenes: {len(df)}"
+    )
+
+    mostrar_estadisticas(
+        df
+    )
 
     variables = [
         "intensidad_media",
@@ -399,6 +415,42 @@ def main():
                 outliers,
                 lim_inf
             )
+
+
+# ==================================================
+# MAIN
+# ==================================================
+
+def main():
+
+    df = cargar_dataset()
+
+    print(
+        "\n=== DISTRIBUCIÓN AP / PA ==="
+    )
+
+    print(
+        df["ViewPosition"]
+        .value_counts()
+    )
+
+    df_ap = df[
+        df["ViewPosition"] == "AP"
+    ]
+
+    df_pa = df[
+        df["ViewPosition"] == "PA"
+    ]
+
+    analizar_grupo(
+        "PROYECCIÓN AP",
+        df_ap
+    )
+
+    analizar_grupo(
+        "PROYECCIÓN PA",
+        df_pa
+    )
 
 
 if __name__ == "__main__":
