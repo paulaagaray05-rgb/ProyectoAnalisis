@@ -415,7 +415,174 @@ def analizar_grupo(
                 outliers,
                 lim_inf
             )
+# ==================================================
+# COMPARATIVA FINAL AP VS PA
+# ==================================================
 
+def comparativa_ap_pa(df):
+
+    print("\n")
+    print("=" * 70)
+    print("COMPARATIVA FINAL AP VS PA")
+    print("=" * 70)
+
+    variables = {
+        "BRILLO": "intensidad_media",
+        "CONTRASTE": "contraste",
+        "FONDO NEGRO": "porcentaje_negro",
+        "NITIDEZ": "nitidez"
+    }
+
+    resultados = []
+
+    for categoria, variable in variables.items():
+
+        df_ap = df[df["ViewPosition"] == "AP"]
+        df_pa = df[df["ViewPosition"] == "PA"]
+
+        # ------------------------------------------
+        # OUTLIERS AP
+        # ------------------------------------------
+
+        q1_ap = df_ap[variable].quantile(0.25)
+        q3_ap = df_ap[variable].quantile(0.75)
+
+        iqr_ap = q3_ap - q1_ap
+
+        lim_inf_ap = q1_ap - 1.5 * iqr_ap
+        lim_sup_ap = q3_ap + 1.5 * iqr_ap
+
+        outliers_ap = df_ap[
+            (df_ap[variable] < lim_inf_ap)
+            | (df_ap[variable] > lim_sup_ap)
+        ]
+
+        # ------------------------------------------
+        # OUTLIERS PA
+        # ------------------------------------------
+
+        q1_pa = df_pa[variable].quantile(0.25)
+        q3_pa = df_pa[variable].quantile(0.75)
+
+        iqr_pa = q3_pa - q1_pa
+
+        lim_inf_pa = q1_pa - 1.5 * iqr_pa
+        lim_sup_pa = q3_pa + 1.5 * iqr_pa
+
+        outliers_pa = df_pa[
+            (df_pa[variable] < lim_inf_pa)
+            | (df_pa[variable] > lim_sup_pa)
+        ]
+
+        # ------------------------------------------
+        # ESTADÍSTICAS
+        # ------------------------------------------
+
+        resultados.append({
+
+            "Categoría": categoria,
+
+            "Media AP": df_ap[variable].mean(),
+            "Media PA": df_pa[variable].mean(),
+
+            "Mediana AP": df_ap[variable].median(),
+            "Mediana PA": df_pa[variable].median(),
+
+            "Std AP": df_ap[variable].std(),
+            "Std PA": df_pa[variable].std(),
+
+            "Outliers AP": len(outliers_ap),
+            "Outliers PA": len(outliers_pa),
+
+            "% Outliers AP":
+                len(outliers_ap)
+                / len(df_ap)
+                * 100,
+
+            "% Outliers PA":
+                len(outliers_pa)
+                / len(df_pa)
+                * 100
+        })
+
+        # ------------------------------------------
+        # COMPARACIÓN VISUAL
+        # ------------------------------------------
+
+        fig, axes = plt.subplots(
+            1,
+            2,
+            figsize=(13, 5)
+        )
+
+        # HISTOGRAMA AP / PA
+
+        axes[0].hist(
+            df_ap[variable],
+            bins=50,
+            alpha=0.6,
+            label="AP"
+        )
+
+        axes[0].hist(
+            df_pa[variable],
+            bins=50,
+            alpha=0.6,
+            label="PA"
+        )
+
+        axes[0].set_title(
+            f"{categoria} - Distribución AP vs PA"
+        )
+
+        axes[0].set_xlabel(variable)
+        axes[0].set_ylabel("Número de imágenes")
+
+        axes[0].legend()
+
+        # BOXPLOT AP / PA
+
+        axes[1].boxplot(
+            [
+                df_ap[variable],
+                df_pa[variable]
+            ],
+            tick_labels=[
+                "AP",
+                "PA"
+            ],
+            patch_artist=True
+        )
+
+        axes[1].set_title(
+            f"{categoria} - Boxplot AP vs PA"
+        )
+
+        axes[1].set_ylabel(variable)
+
+        plt.tight_layout()
+        plt.show()
+
+    # ----------------------------------------------
+    # TABLA FINAL
+    # ----------------------------------------------
+
+    comparativa = pd.DataFrame(
+        resultados
+    )
+
+    print("\n")
+    print("=" * 70)
+    print("RESUMEN ESTADÍSTICO AP VS PA")
+    print("=" * 70)
+
+    print(
+        comparativa.round(2).to_string(
+            index=False
+        )
+    )
+
+    return comparativa
 
 # ==================================================
 # MAIN
@@ -451,7 +618,11 @@ def main():
         "PROYECCIÓN PA",
         df_pa
     )
+# ==============================================
+# COMPARATIVA FINAL AP VS PA
+# ==============================================
 
+    comparativa_ap_pa(df)
 
 if __name__ == "__main__":
     main()
