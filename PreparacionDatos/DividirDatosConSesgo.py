@@ -53,7 +53,64 @@ print(
     f"con neumonía: {(df.Target == 1).sum()} | "
     f"sin neumonía: {(df.Target == 0).sum()}"
 )
+# ===================================================
+# 1B. ELIMINAR IMÁGENES DUPLICADAS
+# (PREVENCIÓN DE DATA LEAKAGE)
+# ===================================================
 
+if HACER_HASH:
+
+    print(
+        "\nCalculando hashes para detectar "
+        "imágenes duplicadas..."
+    )
+
+    def hash_img(pid):
+
+        try:
+
+            px = pydicom.dcmread(
+                os.path.join(
+                    IMG_DIR,
+                    f"{pid}.dcm"
+                )
+            ).pixel_array
+
+            return hashlib.md5(
+                px.tobytes()
+            ).hexdigest()
+
+        except Exception:
+
+            return None
+
+    df["hash"] = df["patientId"].apply(hash_img)
+
+    hashes_duplicados = (
+        df["hash"]
+        .value_counts()
+        .loc[lambda s: s > 1]
+    )
+
+    print(
+        f"Hashes duplicados encontrados: "
+        f"{len(hashes_duplicados)}"
+    )
+
+    if len(hashes_duplicados):
+
+        df = (
+            df
+            .drop_duplicates(
+                subset="hash",
+                keep="first"
+            )
+            .reset_index(drop=True)
+        )
+
+        print(
+            f"Pacientes restantes: {len(df)}"
+        )
 # ===================================================
 # 2. LEER VIEWPOSITION
 # CAMBIO: añadimos AP / PA para evitar sesgos
@@ -212,7 +269,25 @@ pares = [
     ("train", "test"),
     ("val", "test")
 ]
+# ===================================================
+# ELIMINAR COLUMNA HASH
+# ===================================================
 
+for d in [
+    train,
+    val,
+    test,
+    train_completo,
+    train_balanceado,
+    descartados
+]:
+
+    if "hash" in d.columns:
+
+        d.drop(
+            columns=["hash"],
+            inplace=True
+        )
 # ===================================================
 # 6. GUARDAR CSV
 # ===================================================
@@ -419,53 +494,38 @@ if HACER_HASH:
         if len(comunes):
 
             print(
-
-                f"\nATENCIÓN: duplicados "
-
+                f"\nERROR: duplicados "
                 f"entre {a} y {b}"
-
             )
 
             for h in comunes:
 
                 ids_a = [
-
                     pid
-
                     for pid, hh in hashes[a].items()
-
                     if hh == h
-
                 ]
 
                 ids_b = [
-
                     pid
-
                     for pid, hh in hashes[b].items()
-
                     if hh == h
-
                 ]
 
-                print(
-                    f"HASH: {h}"
-                )
+                print(f"HASH: {h}")
+                print(f"{a}: {ids_a}")
+                print(f"{b}: {ids_b}")
 
-                print(
-                    f"{a}: {ids_a}"
-                )
-
-                print(
-                    f"{b}: {ids_b}"
-                )
+            raise RuntimeError(
+                f"DATA LEAKAGE detectado "
+                f"entre {a} y {b}"
+            )
 
 else:
 
     print(
         "\nPRUEBA 4 omitida"
     )
-
 # ===================================================
 # PRUEBA 5
 # CONTROL DEL POSIBLE SESGO AP/PA
@@ -508,7 +568,7 @@ for nombre, d in conjuntos.items():
             ) * 100
         ).round(2)
     )
-    # ===================================================
+# ===================================================
 # PRUEBA 6
 # MÉTRICA DE BALANCE AP / PA
 # ===================================================
@@ -589,3 +649,133 @@ print(
     "mantienen la distribución original "
     "del dataset para una evaluación realista."
 )
+print(
+    "Los conjuntos de validación y prueba "
+    "mantienen la distribución original "
+    "del dataset para una evaluación realista."
+)
+
+# ===================================================
+# CONGELAR SPLITS OFICIALES
+# ===================================================
+
+import json
+import zipfile
+from datetime import datetime
+
+VERSION_SPLIT = "v1_sin_leakage"
+
+print(
+    f"\nGenerando partición congelada: "
+    f"{VERSION_SPLIT}"
+)
+
+train_frozen = train.copy()
+val_frozen = val.copy()
+test_frozen = test.copy()
+
+train_frozen.to_csv(
+    f"{OUT_DIR}/train_{VERSION_SPLIT}.csv",
+    index=False
+)
+
+val_frozen.to_csv(
+    f"{OUT_DIR}/val_{VERSION_SPLIT}.csv",
+    index=False
+)
+
+test_frozen.to_csv(
+    f"{OUT_DIR}/test_{VERSION_SPLIT}.csv",
+    index=False
+)
+
+metadata = {
+
+    "version": VERSION_SPLIT,
+
+    "seed": SEED,
+
+    "pacientes_totales":
+        len(train_frozen)
+        + len(val_frozen)
+        + len(test_frozen),
+
+    "train": len(train_frozen),
+
+    "val": len(val_frozen),
+
+    "test": len(test_frozen),
+
+    "porcentaje_neumonia_train":
+        float(train_frozen["Target"].mean()),
+
+    "porcentaje_neumonia_val":
+        float(val_frozen["Target"].mean()),
+
+    "porcentaje_neumonia_test":
+        float(test_frozen["Target"].mean()),
+
+    "fecha":
+        datetime.now().isoformat()
+}
+
+with open(
+    f"{OUT_DIR}/split_{VERSION_SPLIT}_metadata.json",
+    "w"
+) as f:
+
+    json.dump(
+        metadata,
+        f,
+        indent=2
+    )
+
+zip_path = (
+    f"{OUT_DIR}/splits_{VERSION_SPLIT}.zip"
+)
+
+with zipfile.ZipFile(
+    zip_path,
+    "w",
+    zipfile.ZIP_DEFLATED
+) as z:
+
+    z.write(
+        f"{OUT_DIR}/train_{VERSION_SPLIT}.csv",
+        arcname=f"train_{VERSION_SPLIT}.csv"
+    )
+
+    z.write(
+        f"{OUT_DIR}/val_{VERSION_SPLIT}.csv",
+        arcname=f"val_{VERSION_SPLIT}.csv"
+    )
+
+    z.write(
+        f"{OUT_DIR}/test_{VERSION_SPLIT}.csv",
+        arcname=f"test_{VERSION_SPLIT}.csv"
+    )
+
+    z.write(
+        f"{OUT_DIR}/split_{VERSION_SPLIT}_metadata.json",
+        arcname=f"split_{VERSION_SPLIT}_metadata.json"
+    )
+
+print("\n========== SPLITS CONGELADOS ==========")
+
+print(
+    f"Train: {len(train_frozen)}"
+)
+
+print(
+    f"Val: {len(val_frozen)}"
+)
+
+print(
+    f"Test: {len(test_frozen)}"
+)
+
+print(
+    f"\nZIP generado:"
+)
+
+print(zip_path)

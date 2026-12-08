@@ -1,0 +1,4 @@
+conjunto,AP_pct,PA_pct,diferencia_AP_PA
+train,45.62,54.38,8.77
+val,45.61,54.39,8.77
+test,45.64,54.36,8.73

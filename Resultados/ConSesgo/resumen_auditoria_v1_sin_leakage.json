@@ -1,0 +1,6 @@
+{
+  "auc_CNN_global": 0.8519279601695434,
+  "auc_solo_ViewPosition": 0.7069427324542912,
+  "balanced_accuracy_ViewPosition": 0.7069427324542912,
+  "umbral_CNN": 0.61181640625
+}

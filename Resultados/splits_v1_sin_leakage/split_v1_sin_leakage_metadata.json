@@ -1,0 +1,12 @@
+{
+  "version": "v1_sin_leakage",
+  "seed": 42,
+  "pacientes_totales": 26683,
+  "train": 21346,
+  "val": 2668,
+  "test": 2669,
+  "porcentaje_neumonia_train": 0.22533495736906212,
+  "porcentaje_neumonia_val": 0.2252623688155922,
+  "porcentaje_neumonia_test": 0.22517796927688272,
+  "fecha": "2026-12-08T19:52:44.432371"
+}
