@@ -130,114 +130,121 @@ val, test = train_test_split(
 )
 
 # ===================================================
-# 5. BALANCEO SOLO EN TRAIN
-# Se mantiene igual:
-# balanceo por neumonía/no neumonía
+# BALANCEO ESTRICTO AP/PA + TARGET
 # ===================================================
 
-# ===================================================
-# CAMBIO:
-# BALANCEO MANTENIENDO AP/PA GLOBAL
-# ===================================================
-
-pos = train_completo[
-    train_completo["Target"] == 1
+g_ap_pos = train_completo[
+    (train_completo["ViewPosition"] == "AP")
+    & (train_completo["Target"] == 1)
 ]
 
-neg_todos = train_completo[
-    train_completo["Target"] == 0
+g_ap_neg = train_completo[
+    (train_completo["ViewPosition"] == "AP")
+    & (train_completo["Target"] == 0)
 ]
 
-n_pos = len(pos)
+g_pa_pos = train_completo[
+    (train_completo["ViewPosition"] == "PA")
+    & (train_completo["Target"] == 1)
+]
 
-dist_ap_pa = (
-    train_completo["ViewPosition"]
-    .value_counts(normalize=True)
+g_pa_neg = train_completo[
+    (train_completo["ViewPosition"] == "PA")
+    & (train_completo["Target"] == 0)
+]
+
+print("\nDistribución original:")
+
+print(f"AP + neumonía: {len(g_ap_pos)}")
+print(f"AP + no neumonía: {len(g_ap_neg)}")
+print(f"PA + neumonía: {len(g_pa_pos)}")
+print(f"PA + no neumonía: {len(g_pa_neg)}")
+
+n = min(
+    len(g_ap_pos),
+    len(g_ap_neg),
+    len(g_pa_pos),
+    len(g_pa_neg)
 )
 
-neg_seleccionados = []
+print(f"\nTamaño usado para balanceo: {n}")
 
-for vp, proporcion in dist_ap_pa.items():
-
-    candidatos = neg_todos[
-        neg_todos["ViewPosition"] == vp
-    ]
-
-    n = int(
-        round(
-            n_pos * proporcion
-        )
-    )
-
-    n = min(
-        n,
-        len(candidatos)
-    )
-
-    neg_seleccionados.append(
-        candidatos.sample(
-            n=n,
-            random_state=SEED
-        )
-    )
-
-neg = pd.concat(
-    neg_seleccionados
-)
-
-if len(neg) > n_pos:
-
-    neg = neg.sample(
-        n=n_pos,
-        random_state=SEED
-    )
-
-elif len(neg) < n_pos:
-
-    faltan = n_pos - len(neg)
-
-    restantes = neg_todos.drop(
-        neg.index
-    )
-
-    extra = restantes.sample(
-        n=faltan,
-        random_state=SEED
-    )
-
-    neg = pd.concat([
-        neg,
-        extra
-    ])
-
-descartados = neg_todos.drop(
-    neg.index
-)
+g_ap_pos = g_ap_pos.sample(n=n)
+g_ap_neg = g_ap_neg.sample(n=n)
+g_pa_pos = g_pa_pos.sample(n=n)
+g_pa_neg = g_pa_neg.sample(n=n)
 
 train = (
     pd.concat([
-        pos,
-        neg
+        g_ap_pos,
+        g_ap_neg,
+        g_pa_pos,
+        g_pa_neg
     ])
-    .sample(
-        frac=1,
-        random_state=SEED
-    )
+    .sample(frac=1)
     .reset_index(drop=True)
 )
 
-print(
-    f"\nTrain completo: {len(train_completo)}"
-    f" -> train balanceado: {len(train)} "
-    f"({len(pos)} con neumonía + "
-    f"{len(neg)} sin neumonía)"
+usados = set(train["patientId"])
+
+descartados = train_completo[
+    ~train_completo["patientId"].isin(usados)
+]
+
+print(f"\nTrain completo: {len(train_completo)}")
+print(f"Train balanceado: {len(train)}")
+print(f"Descartados: {len(descartados)}")
+
+# ===================================================
+# TAMAÑO DEL GRUPO MÁS PEQUEÑO
+# ===================================================
+
+n = min(
+    len(g_ap_pos),
+    len(g_ap_neg),
+    len(g_pa_pos),
+    len(g_pa_neg)
 )
 
-print(
-    f"Negativos descartados del train: "
-    f"{len(descartados)}"
+print(f"\nTamaño usado para balanceo: {n}")
+
+# ===================================================
+# MUESTREO ALEATORIO
+# SIN RANDOM_STATE
+# ===================================================
+
+g_ap_pos = g_ap_pos.sample(n=n)
+
+g_ap_neg = g_ap_neg.sample(n=n)
+
+g_pa_pos = g_pa_pos.sample(n=n)
+
+g_pa_neg = g_pa_neg.sample(n=n)
+
+# ===================================================
+# TRAIN FINAL
+# ===================================================
+
+train = (
+    pd.concat([
+        g_ap_pos,
+        g_ap_neg,
+        g_pa_pos,
+        g_pa_neg
+    ])
+    .sample(frac=1)
+    .reset_index(drop=True)
 )
 
+usados = set(train["patientId"])
+
+descartados = train_completo[
+    ~train_completo["patientId"].isin(usados)
+]
+
+print(f"\nTrain completo: {len(train_completo)}")
+print(f"Train balanceado: {len(train)}")
+print(f"Descartados: {len(descartados)}")
 # ===================================================
 # CONJUNTOS
 # ===================================================
@@ -625,29 +632,13 @@ metricas_balance.to_csv(
 # ===================================================
 
 print(
-    "\n========== RESUMEN =========="
+    "\nEl conjunto de entrenamiento ha sido "
+    "balanceado por clase y por ViewPosition "
+    "(AP/PA) para minimizar posibles sesgos."
 )
 
 print(
-    "\nSi los porcentajes AP/PA son "
-    "similares entre train, val y test,"
-)
-
-print(
-    "y además son similares entre "
-    "neumonía y no neumonía,"
-)
-
-print(
-    "entonces el riesgo de sesgo "
-    "debido a ViewPosition es bajo."
-)
-
-print(
-    "\nPartición y comprobaciones "
-    "finalizadas correctamente."
-)
-
-print(
-    f"\nCSV guardados en: {OUT_DIR}"
+    "Los conjuntos de validación y prueba "
+    "mantienen la distribución original "
+    "del dataset para una evaluación realista."
 )
