@@ -1,28 +1,72 @@
 """
-Swin V2 Tiny + Grad-CAM (arrays .npy de Persona 1, RSNA Pneumonia).
+////
+ejecutar para conseguir los arrays de etiquetas y guardarlos
+////
+import numpy as np
+import pandas as pd
+import os
 
-  python swinv2_rsna.py train   --tag swinv2_sin_gan
-  python swinv2_rsna.py train   --tag swinv2_con_gan --synth_npy /ruta/X_synth.npy
-  python swinv2_rsna.py gradcam --tag swinv2_sin_gan --ids_file ids_persona2.csv
+base = "/kaggle/working"
 
-Requisitos:
-  pip install timm grad-cam scikit-learn pandas matplotlib
-  0) Activar GPU e Internet, añadir los Datasets de Persona 1.
-   !pip install -q timm grad-cam
+# Leer los mismos CSV utilizados para generar las imágenes
+train = pd.read_csv(f"{base}/train_completo.csv")
+val = pd.read_csv(f"{base}/val.csv")
+test = pd.read_csv(f"{base}/test.csv")
 
-1) Entrenar SIN GAN:
-   !python swinv2_rsna.py train --tag swinv2_sin_gan
+# Extraer las etiquetas conservando el orden de los CSV
+y_train = train["Target"].to_numpy(dtype=np.uint8)
+y_val = val["Target"].to_numpy(dtype=np.uint8)
+y_test = test["Target"].to_numpy(dtype=np.uint8)
 
-2) Entrenar CON GAN (usar --synth_npy SOLO si las sinteticas vienen aparte):
-   !python swinv2_rsna.py train --tag swinv2_con_gan --synth_npy RUTA/X_synth.npy
+# Comprobar que coinciden los tamaños
+X_train = np.load(f"{base}/X_train_clahe.npy", mmap_mode="r")
+X_val = np.load(f"{base}/X_val_clahe.npy", mmap_mode="r")
+X_test = np.load(f"{base}/X_test_clahe.npy", mmap_mode="r")
 
-3) Grad-CAM (con el CSV de patientId de Persona 2):
-   !python swinv2_rsna.py gradcam --tag swinv2_sin_gan --ids_file ids_persona2.csv
-   !python swinv2_rsna.py gradcam --tag swinv2_con_gan --ids_file ids_persona2.csv
+assert len(X_train) == len(y_train), "No coincide train"
+assert len(X_val) == len(y_val), "No coincide val"
+assert len(X_test) == len(y_test), "No coincide test"
 
-Salidas en /kaggle/working/resultados/ (VOLATIL: descargar o subir al Dataset
-privado antes de cerrar la sesion):
-   *_best.pth, *_curvas.csv/png, *_test_preds.csv, *_metrics.json, gradcam_*/
+# Comprobar etiquetas
+for nombre, y in [
+    ("train", y_train),
+    ("val", y_val),
+    ("test", y_test)
+]:
+    assert set(np.unique(y)).issubset({0, 1})
+    print(nombre, "Total:", len(y),
+          "| Negativos:", (y == 0).sum(),
+          "| Positivos:", (y == 1).sum())
+
+# Guardar
+np.save(f"{base}/y_train.npy", y_train)
+np.save(f"{base}/y_val.npy", y_val)
+np.save(f"{base}/y_test.npy", y_test)
+
+print("\nETIQUETAS GUARDADAS CORRECTAMENTE")
+
+///ejecutar para entrenar el modelo Swin V2 sin GAN 
+!python /kaggle/working/ProyectoAnalisis/swinv2_rsna.py train \
+    --tag swinv2_sin_gan \
+    --train_npy /kaggle/working/X_train_clahe.npy \
+    --val_npy /kaggle/working/X_val_clahe.npy \
+    --test_npy /kaggle/working/X_test_clahe.npy \
+    --y_train_npy /kaggle/working/y_train.npy \
+    --y_val_npy /kaggle/working/y_val.npy \
+    --y_test_npy /kaggle/working/y_test.npy \
+    --test_csv /kaggle/working/test.csv
+
+///ejecutar para entrenar el modelo Swin V2 con GAN
+    !python /kaggle/working/ProyectoAnalisis/swinv2_rsna.py train \
+    --tag swinv2_con_gan \
+    --train_npy /kaggle/working/X_train_clahe.npy \
+    --val_npy /kaggle/working/X_val_clahe.npy \
+    --test_npy /kaggle/working/X_test_clahe.npy \
+    --y_train_npy /kaggle/working/y_train.npy \
+    --y_val_npy /kaggle/working/y_val.npy \
+    --y_test_npy /kaggle/working/y_test.npy \
+    --synth_npy /kaggle/working/X_synth.npy \
+    --test_csv /kaggle/working/test.csv
 """
 import os, json, random, argparse
 import numpy as np
