@@ -217,24 +217,24 @@ def cmd_train(a):
         print("Imagenes GAN anadidas:", len(X_synth))
 
     dl_tr = make_loader(ds_train, a.bs, shuffle=True, drop_last=True)
-dl_va = make_loader(ArrayDataset(X_val, y_val, tf_eval), a.bs * 2)
-dl_te = make_loader(ArrayDataset(X_test, y_test, tf_eval), a.bs * 2)
+    dl_va = make_loader(ArrayDataset(X_val, y_val, tf_eval), a.bs * 2)
+    dl_te = make_loader(ArrayDataset(X_test, y_test, tf_eval), a.bs * 2)
 
-print("DataLoaders creados", flush=True)
+    print("DataLoaders creados", flush=True)
 
-print("Inicializando Swin V2...", flush=True)
-model = make_model(pretrained=True).to(DEVICE)
-print("Modelo Swin V2 inicializado correctamente", flush=True)
+    print("Inicializando Swin V2...", flush=True)
+    model = make_model(pretrained=True).to(DEVICE)
+    print("Modelo Swin V2 inicializado correctamente", flush=True)
 
-print("Dispositivo:", DEVICE, flush=True)
-print("Numero de parametros:",
-      sum(p.numel() for p in model.parameters()), flush=True)
+    print("Dispositivo:", DEVICE, flush=True)
+    print("Numero de parametros:",
+        sum(p.numel() for p in model.parameters()), flush=True)
 
-opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=0.05)
-sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.epochs)
-scaler = torch.amp.GradScaler("cuda", enabled=DEVICE == "cuda")
-pw = torch.tensor(a.pos_weight, device=DEVICE) if a.pos_weight else None
-crit = nn.BCEWithLogitsLoss(pos_weight=pw)
+    opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=0.05)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.epochs)
+    scaler = torch.amp.GradScaler("cuda", enabled=DEVICE == "cuda")
+    pw = torch.tensor(a.pos_weight, device=DEVICE) if a.pos_weight else None
+    crit = nn.BCEWithLogitsLoss(pos_weight=pw)
     pw = torch.tensor(a.pos_weight, device=DEVICE) if a.pos_weight else None
     crit = nn.BCEWithLogitsLoss(pos_weight=pw)
 
