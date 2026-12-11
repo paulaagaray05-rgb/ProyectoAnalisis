@@ -380,7 +380,7 @@ def main():
     p.add_argument("--bs", type=int, default=32)
     p.add_argument("--pos_weight", type=float, default=None)
 
-    p.add_argument("--ids_file", default="ids_persona2.csv")
+    p.add_argument("--ids_file", default="casos_gradcam.csv")
     p.add_argument("--layer", choices=["last", "prev"], default="last")
 
     a = p.parse_args()
