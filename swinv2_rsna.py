@@ -375,7 +375,7 @@ def main():
     p.add_argument("--synth_npy", "--gan_dir", dest="synth_npy", default=None,
                    help="X_synth.npy con imagenes sinteticas de clase positiva (solo train)")
 
-    p.add_argument("--epochs", type=int, default=15)
+    p.add_argument("--epochs", type=int, default=10)
     p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--bs", type=int, default=32)
     p.add_argument("--pos_weight", type=float, default=None)
