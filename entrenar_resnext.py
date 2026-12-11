@@ -31,34 +31,34 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import matplotlib
-matplotlib.use("Agg")                      # sin pantalla: las figuras se guardan en PNG
+matplotlib.use("Agg")                      
 import matplotlib.pyplot as plt
 from torchvision import models
 from sklearn.metrics import roc_auc_score, average_precision_score, roc_curve, confusion_matrix
 
-# ======================= CONFIGURACION =======================
+# configuración
 SEED = 42
 OUT_DIR = "/kaggle/working"
 IMG_SIZE = 224
 
 # Variante "sin_gan":
-#   "undersampling" -> train.csv (clases balanceadas quitando negativas)
-#   "completo"      -> todas las originales de train_completo.csv + pos_weight en la perdida
+#   undersampling -> train.csv 
+#   completo      -> todas las originales de train_completo.csv + pos_weight en la perdida
 MODO_SIN_GAN = "undersampling"
 
 EPOCAS = 20
-PACIENCIA = 4            # epocas sin mejorar el AUC de validacion antes de parar (early stopping)
-MAX_MINUTOS = 40         # tope de tiempo de entrenamiento POR variante
+PACIENCIA = 4            
+MAX_MINUTOS = 40         
 BATCH = 32
-LR = 1e-4                # learning rate bajo: fine-tuning de una red preentrenada
+LR = 1e-4                
 WEIGHT_DECAY = 1e-4
-P_DROPOUT = 0.3          # dropout antes de la capa final
+P_DROPOUT = 0.3         
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
 IMAGENET_STD = (0.229, 0.224, 0.225)
-# =============================================================
+
 
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-USE_AMP = DEVICE.type == "cuda"            # entrenamiento mixto (autocast + GradScaler) solo con GPU
+USE_AMP = DEVICE.type == "cuda"         
 torch.backends.cudnn.benchmark = True
 MEAN = torch.tensor(IMAGENET_MEAN, device=DEVICE).view(1, 3, 1, 1)
 STD = torch.tensor(IMAGENET_STD, device=DEVICE).view(1, 3, 1, 1)
@@ -207,7 +207,7 @@ def entrenar(variante, modelo, Xtr, ytr, Xva, yva, cfg, pos_weight=None):
         suma = torch.zeros((), device=DEVICE)
         for i in range(0, N, cfg.batch):
             b = perm[i:i + cfg.batch]
-            if len(b) < 2:                                  # BatchNorm necesita mas de 1 muestra
+            if len(b) < 2:                                  
                 continue
             xb, yb = preparar_lote(Xtr[b]), ytr[b]
             opt.zero_grad(set_to_none=True)
@@ -229,7 +229,7 @@ def entrenar(variante, modelo, Xtr, ytr, Xva, yva, cfg, pos_weight=None):
         print(f"[{variante}] Epoca {ep:2d} | train_loss {train_loss:.4f} | val_loss {val_loss:.4f} | "
               f"val_AUC {val_auc:.4f} | {minutos:.1f} min", flush=True)
 
-        # ---- guardar el mejor checkpoint segun validacion ----
+       
         if val_auc > mejor_auc:
             mejor_auc, mejor_ep, sin_mejora = val_auc, ep, 0
             torch.save(modelo.state_dict(), ruta(f"resnext_{variante}_best.pt"))
@@ -261,9 +261,9 @@ def ejecutar_variante(variante, cfg, val, test):
     """Entrena una variante, evalua en Test con el mejor modelo de validacion y guarda todo."""
     df_va, Xva, yva = val
     df_te, Xte, yte = test
-    set_seed()                                              # misma inicializacion en ambas variantes
+    set_seed()                                              
 
-    # Datos de Train de esta variante
+   
     X, y, tabla = cargar_train(variante, cfg.modo_sin_gan, df_va, df_te)
     n_pos, n_neg = int((y == 1).sum()), int((y == 0).sum())
     n_gan = int((tabla["origen"] == "gan").sum())
@@ -272,7 +272,6 @@ def ejecutar_variante(variante, cfg, val, test):
     Xtr, ytr = a_gpu(X, y)
     del X
 
-    # Si el train esta desbalanceado se pondera la perdida (mismo peso en train y en val)
     pw = torch.tensor(n_neg / n_pos, device=DEVICE) if (variante == "sin_gan" and cfg.modo_sin_gan == "completo") else None
 
     modelo = crear_modelo().to(DEVICE)
@@ -281,17 +280,14 @@ def ejecutar_variante(variante, cfg, val, test):
     hist, mejor_ep = entrenar(variante, modelo, Xtr, ytr, Xva, yva, cfg, pw)
     print(f"[{variante}] Mejor epoca segun validacion: {mejor_ep}")
 
-    # ---- Test con el MEJOR modelo de validacion ----
     modelo.load_state_dict(torch.load(ruta(f"resnext_{variante}_best.pt"), map_location=DEVICE, weights_only=True))
     _, p_val = evaluar(modelo, Xva, yva)
     _, p_test = evaluar(modelo, Xte, yte)
     y_val, y_test = yva.cpu().numpy().astype(int), yte.cpu().numpy().astype(int)
 
-    # Umbral elegido SOLO con validacion (indice de Youden); en Test no se ajusta nada
     fpr, tpr, thr = roc_curve(y_val, p_val)
     umbral_val = float(thr[np.argmax(tpr - fpr)])
 
-    # Predicciones para la evaluacion comparativa (mismo orden y patientId que test.csv)
     np.savez(ruta(f"resnext_{variante}_test_preds.npz"), y_true=y_test, y_prob=p_test)
     pred = pd.DataFrame({"patientId": df_te["patientId"].values, "y_true": y_test, "y_prob": p_test})
     assert (pred["y_true"].values == df_te["Target"].values).all()
@@ -300,7 +296,6 @@ def ejecutar_variante(variante, cfg, val, test):
     res = {"auc": float(roc_auc_score(y_test, p_test)), "pr_auc": float(average_precision_score(y_test, p_test)),
            "umbral_0.5": metricas(y_test, p_test, 0.5), "umbral_val": metricas(y_test, p_test, umbral_val)}
 
-    # Historial + configuracion + resultados
     json.dump({"variante": variante,
                "config": {"seed": SEED, "epocas_max": cfg.epocas, "batch": cfg.batch, "lr": cfg.lr,
                           "weight_decay": WEIGHT_DECAY, "dropout": P_DROPOUT, "paciencia": cfg.paciencia,
@@ -313,7 +308,6 @@ def ejecutar_variante(variante, cfg, val, test):
     print(f"[{variante}] TEST | AUC {res['auc']:.4f} | PR-AUC {res['pr_auc']:.4f} | umbral(val) {m['umbral']} | "
           f"sens {m['sensibilidad']:.3f} | esp {m['especificidad']:.3f} | F1 {m['f1']:.3f}")
 
-    del Xtr, ytr, modelo                                    # libera la GPU antes de la siguiente variante
     torch.cuda.empty_cache()
     return {"variante": variante, "n_train": int(len(y)), "mejor_epoca": mejor_ep, "auc": res["auc"],
             "pr_auc": res["pr_auc"], "sens": m["sensibilidad"], "esp": m["especificidad"], "f1": m["f1"]}

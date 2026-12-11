@@ -1,14 +1,72 @@
 """
-Persona 3: Swin V2 Tiny + Grad-CAM sobre RSNA Pneumonia (DICOM).
+////
+ejecutar para conseguir los arrays de etiquetas y guardarlos
+////
+import numpy as np
+import pandas as pd
+import os
 
-Tres fases:
-  python swinv2_rsna.py prepare  --root RUTA_RSNA
-  python swinv2_rsna.py train    --tag swinv2_sin_gan
-  python swinv2_rsna.py train    --tag swinv2_con_gan --gan_dir RUTA_PNG_SINTETICAS
-  python swinv2_rsna.py gradcam  --tag swinv2_sin_gan --ids_file ids_persona2.csv
+base = "/kaggle/working"
 
-Requisitos:
-  pip install timm pydicom grad-cam scikit-learn pandas tqdm matplotlib
+# Leer los mismos CSV utilizados para generar las imágenes
+train = pd.read_csv(f"{base}/train_completo.csv")
+val = pd.read_csv(f"{base}/val.csv")
+test = pd.read_csv(f"{base}/test.csv")
+
+# Extraer las etiquetas conservando el orden de los CSV
+y_train = train["Target"].to_numpy(dtype=np.uint8)
+y_val = val["Target"].to_numpy(dtype=np.uint8)
+y_test = test["Target"].to_numpy(dtype=np.uint8)
+
+# Comprobar que coinciden los tamaños
+X_train = np.load(f"{base}/X_train_clahe.npy", mmap_mode="r")
+X_val = np.load(f"{base}/X_val_clahe.npy", mmap_mode="r")
+X_test = np.load(f"{base}/X_test_clahe.npy", mmap_mode="r")
+
+assert len(X_train) == len(y_train), "No coincide train"
+assert len(X_val) == len(y_val), "No coincide val"
+assert len(X_test) == len(y_test), "No coincide test"
+
+# Comprobar etiquetas
+for nombre, y in [
+    ("train", y_train),
+    ("val", y_val),
+    ("test", y_test)
+]:
+    assert set(np.unique(y)).issubset({0, 1})
+    print(nombre, "Total:", len(y),
+          "| Negativos:", (y == 0).sum(),
+          "| Positivos:", (y == 1).sum())
+
+# Guardar
+np.save(f"{base}/y_train.npy", y_train)
+np.save(f"{base}/y_val.npy", y_val)
+np.save(f"{base}/y_test.npy", y_test)
+
+print("\nETIQUETAS GUARDADAS CORRECTAMENTE")
+
+///ejecutar para entrenar el modelo Swin V2 sin GAN 
+!python /kaggle/working/ProyectoAnalisis/swinv2_rsna.py train \
+    --tag swinv2_sin_gan \
+    --train_npy /kaggle/working/X_train_clahe.npy \
+    --val_npy /kaggle/working/X_val_clahe.npy \
+    --test_npy /kaggle/working/X_test_clahe.npy \
+    --y_train_npy /kaggle/working/y_train.npy \
+    --y_val_npy /kaggle/working/y_val.npy \
+    --y_test_npy /kaggle/working/y_test.npy \
+    --test_csv /kaggle/working/test.csv
+
+///ejecutar para entrenar el modelo Swin V2 con GAN
+    !python /kaggle/working/ProyectoAnalisis/swinv2_rsna.py train \
+    --tag swinv2_con_gan \
+    --train_npy /kaggle/working/X_train_clahe.npy \
+    --val_npy /kaggle/working/X_val_clahe.npy \
+    --test_npy /kaggle/working/X_test_clahe.npy \
+    --y_train_npy /kaggle/working/y_train.npy \
+    --y_val_npy /kaggle/working/y_val.npy \
+    --y_test_npy /kaggle/working/y_test.npy \
+    --synth_npy /kaggle/working/X_synth.npy \
+    --test_csv /kaggle/working/test.csv
 """
 import os, json, random, argparse
 import numpy as np
@@ -16,10 +74,9 @@ import pandas as pd
 import torch
 import torch.nn as nn
 from PIL import Image
-from torch.utils.data import Dataset, DataLoader
+from torch.utils.data import Dataset, DataLoader, ConcatDataset
 from torchvision import transforms as T
 from sklearn.metrics import roc_auc_score, roc_curve
-from sklearn.model_selection import train_test_split
 
 SEED = 42
 IMG = 256
@@ -43,30 +100,62 @@ def worker_init(worker_id):
     random.seed(SEED + worker_id)
 
 
+# T.Resize garantiza 256x256 aunque los arrays de Persona 1 tengan otro tamano
 tf_train = T.Compose([T.Resize((IMG, IMG)), T.RandomHorizontalFlip(),
                       T.RandomRotation(5), T.ToTensor(), T.Normalize(MEAN, STD)])
 tf_eval = T.Compose([T.Resize((IMG, IMG)), T.ToTensor(), T.Normalize(MEAN, STD)])
 
 
-class CXRDataset(Dataset):
-    """df con columnas: patientId, path, label"""
+def detect_mode(X):
+    """Detecta UNA vez el rango de valores del array (no por imagen)."""
+    if X.dtype == np.uint8:
+        return "byte"
+    s = np.asarray(X[:256])
+    mn, mx = float(s.min()), float(s.max())
+    if mn < 0:
+        if mn >= -1.0001 and mx <= 1.0001:
+            print("AVISO: array en rango [-1, 1] (tipico de GAN con tanh); se reescala a [0, 255]")
+            return "tanh"
+        raise ValueError(f"Rango de valores no soportado: min={mn}, max={mx}")
+    return "unit" if mx <= 1.0001 else "byte"
 
-    def __init__(self, df, tf):
-        self.df, self.tf = df.reset_index(drop=True), tf
+
+def array_to_pil(img, mode):
+    """HW, HWC o CHW (1 o 3 canales) -> PIL RGB (3 canales)."""
+    img = np.asarray(img)
+    if img.ndim == 3 and img.shape[0] in (1, 3) and img.shape[-1] not in (1, 3):
+        img = img.transpose(1, 2, 0)          # CHW -> HWC
+    if img.ndim == 3 and img.shape[-1] == 1:
+        img = img[..., 0]                     # HW1 -> HW
+    img = img.astype(np.float32)
+    if mode == "tanh":
+        img = (img + 1.0) / 2.0 * 255.0
+    elif mode == "unit":
+        img = img * 255.0
+    img = np.clip(img, 0, 255).astype(np.uint8)
+    return Image.fromarray(img).convert("RGB")
+
+
+class ArrayDataset(Dataset):
+    def __init__(self, X, y, tf):
+        self.X = X
+        self.y = np.asarray(y).reshape(-1).astype(np.float32)
+        assert len(self.X) == len(self.y), f"X ({len(self.X)}) e y ({len(self.y)}) no coinciden"
+        self.tf = tf
+        self.mode = detect_mode(X)
 
     def __len__(self):
-        return len(self.df)
+        return len(self.X)
 
     def __getitem__(self, i):
-        r = self.df.iloc[i]
-        img = Image.open(r["path"]).convert("RGB")  # 1 canal -> 3 canales
-        return self.tf(img), torch.tensor(r["label"], dtype=torch.float32), r["patientId"]
+        pil = array_to_pil(self.X[i], self.mode)
+        return self.tf(pil), torch.tensor(self.y[i], dtype=torch.float32)
 
 
-def make_loader(df, tf, bs, shuffle=False, drop_last=False):
+def make_loader(ds, bs, shuffle=False, drop_last=False):
     g = torch.Generator()
     g.manual_seed(SEED)
-    return DataLoader(CXRDataset(df, tf), bs, shuffle=shuffle, drop_last=drop_last,
+    return DataLoader(ds, batch_size=bs, shuffle=shuffle, drop_last=drop_last,
                       num_workers=2, pin_memory=True, worker_init_fn=worker_init, generator=g)
 
 
@@ -77,68 +166,23 @@ def make_model(pretrained=True):
 
 @torch.no_grad()
 def predict(model, loader):
+    """Devuelve (y_true, y_prob) en el MISMO orden que el array (sin shuffle)."""
     model.eval()
-    ids, ys, ps = [], [], []
-    for x, y, pid in loader:
+    ys, ps = [], []
+    for x, y in loader:
         with torch.autocast(device_type="cuda", dtype=torch.float16, enabled=DEVICE == "cuda"):
             logits = model(x.to(DEVICE)).squeeze(1)
-        ps += torch.sigmoid(logits.float()).cpu().tolist()
-        ys += y.tolist()
-        ids += list(pid)
-    return ids, np.array(ys), np.array(ps)
+        ps.extend(torch.sigmoid(logits.float()).cpu().tolist())
+        ys.extend(y.tolist())
+    return np.array(ys), np.array(ps)
 
 
-# -------------------------------------------------------------------- prepare
-def load_dicom(path):
-    import pydicom
-    ds = pydicom.dcmread(path)
-    a = ds.pixel_array.astype(np.float32)
-    if getattr(ds, "PhotometricInterpretation", "") == "MONOCHROME1":
-        a = a.max() - a
-    a = (a - a.min()) / (a.max() - a.min() + 1e-8)
-    return Image.fromarray((a * 255).astype(np.uint8))
-
-
-def cmd_prepare(a):
-    from tqdm import tqdm
-    labels = pd.read_csv(f"{a.root}/stage_2_train_labels.csv")
-    df = (labels.groupby("patientId")["Target"].max().reset_index()
-          .rename(columns={"Target": "label"}))
-    df["dcm"] = a.root + "/stage_2_train_images/" + df.patientId + ".dcm"
-
-    # Utilizar particiones creadas por dividir_datos.py
-    train = pd.read_csv("/kaggle/working/train.csv")
-    val = pd.read_csv("/kaggle/working/val.csv")
-    test = pd.read_csv("/kaggle/working/test.csv")
-
-    df = pd.concat([
-        train.assign(split="train"),
-        val.assign(split="val"),
-        test.assign(split="test")
-    ])
-
-    df = df.rename(columns={"Target": "label"})
-
-    df["dcm"] = (
-        a.root + "/stage_2_train_images/" +
-        df["patientId"] + ".dcm"
-    )
-
-    os.makedirs(a.work, exist_ok=True)
-
-    df[["patientId", "label", "split"]].to_csv(
-        f"{a.work}/splits.csv",
-        index=False
-    )
-    cache = f"{a.work}/png256"
-    os.makedirs(cache, exist_ok=True)
-    for pid, p in tqdm(zip(df.patientId, df.dcm), total=len(df), desc="DICOM -> PNG 256"):
-        out = f"{cache}/{pid}.png"
-        if not os.path.exists(out):
-            load_dicom(p).resize((IMG, IMG), Image.BILINEAR).save(out)
-
-    print(df.split.value_counts())
-    print("Prevalencia:", df.label.mean())
+def load_ids(a, n):
+    """patientId de Test, en el mismo orden que X_test (ver test.csv de dividir_datos.py)."""
+    d = pd.read_csv(a.test_csv)
+    assert len(d) == n, (f"{a.test_csv} tiene {len(d)} filas pero X_test tiene {n}. "
+                         "El orden/tamano debe coincidir con X_test de Persona 1.")
+    return d["patientId"].astype(str).tolist()
 
 
 # ---------------------------------------------------------------------- train
@@ -151,43 +195,46 @@ def sens_spec(y, p, thr):
     pred = p >= thr
     tp = np.sum((pred == 1) & (y == 1)); fn = np.sum((pred == 0) & (y == 1))
     tn = np.sum((pred == 0) & (y == 0)); fp = np.sum((pred == 1) & (y == 0))
-    return dict(sensitivity=tp / max(tp + fn, 1), specificity=tn / max(tn + fp, 1),
-                accuracy=(tp + tn) / len(y))
+    return dict(sensitivity=float(tp / max(tp + fn, 1)),
+                specificity=float(tn / max(tn + fp, 1)),
+                accuracy=float((tp + tn) / len(y)))
 
 
-def load_split_dfs(a):
-
-    cache = f"{a.work}/png256"
-
-    train = pd.read_csv("/kaggle/working/train.csv")
-    val = pd.read_csv("/kaggle/working/val.csv")
-    test = pd.read_csv("/kaggle/working/test.csv")
-
-    for df in [train, val, test]:
-        df["label"] = df["Target"]
-        df["path"] = cache + "/" + df["patientId"] + ".png"
-
-    return train, val, test
+def plot_curves(h, path):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(1, 2, figsize=(10, 4))
+    ax[0].plot(h.epoch, h.train_loss, label="train"); ax[0].plot(h.epoch, h.val_loss, label="val")
+    ax[0].set_title("Loss"); ax[0].set_xlabel("epoch"); ax[0].legend()
+    ax[1].plot(h.epoch, h.val_auc); ax[1].set_title("Val AUC"); ax[1].set_xlabel("epoch")
+    plt.tight_layout(); plt.savefig(path, dpi=150); plt.close()
 
 
 def cmd_train(a):
     seed_everything()
-    train_df, val_df, test_df = load_split_dfs(a)
 
-    if a.gan_dir:  # sinteticas SOLO en train
-        files = sorted(f for f in os.listdir(a.gan_dir) if f.lower().endswith((".png", ".jpg", ".jpeg")))
-        synth = pd.DataFrame({"patientId": ["synth_" + os.path.splitext(f)[0] for f in files],
-                              "path": [os.path.join(a.gan_dir, f) for f in files],
-                              "label": 1, "split": "train"})
-        train_df = pd.concat([train_df, synth], ignore_index=True)
-        print(f"Anadidas {len(synth)} imagenes sinteticas a train")
+    # mmap: no carga todo en RAM
+    X_train = np.load(a.train_npy, mmap_mode="r")
+    X_val = np.load(a.val_npy, mmap_mode="r")
+    X_test = np.load(a.test_npy, mmap_mode="r")
+    y_train, y_val, y_test = (np.load(p).reshape(-1) for p in (a.y_train_npy, a.y_val_npy, a.y_test_npy))
 
-    print(f"train={len(train_df)} val={len(val_df)} test={len(test_df)}")
-    dl_tr = make_loader(train_df, tf_train, a.bs, shuffle=True, drop_last=True)
-    dl_va = make_loader(val_df, tf_eval, a.bs * 2)
-    dl_te = make_loader(test_df, tf_eval, a.bs * 2)
+    print("Train:", X_train.shape, "Val:", X_val.shape, "Test:", X_test.shape)
+    ids_test = load_ids(a, len(X_test))
 
-    model = make_model().to(DEVICE)
+    ds_train = ArrayDataset(X_train, y_train, tf_train)
+    if a.synth_npy:  # sinteticas SOLO en train (cada array conserva su propia escala)
+        X_synth = np.load(a.synth_npy, mmap_mode="r")
+        ds_synth = ArrayDataset(X_synth, np.ones(len(X_synth)), tf_train)
+        ds_train = ConcatDataset([ds_train, ds_synth])
+        print("Imagenes GAN anadidas:", len(X_synth))
+
+    dl_tr = make_loader(ds_train, a.bs, shuffle=True, drop_last=True)
+    dl_va = make_loader(ArrayDataset(X_val, y_val, tf_eval), a.bs * 2)
+    dl_te = make_loader(ArrayDataset(X_test, y_test, tf_eval), a.bs * 2)
+
+    model = make_model(pretrained=True).to(DEVICE)
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=0.05)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.epochs)
     scaler = torch.amp.GradScaler("cuda", enabled=DEVICE == "cuda")
@@ -201,7 +248,7 @@ def cmd_train(a):
     for ep in range(a.epochs):
         model.train()
         tl = 0.0
-        for x, y, _ in dl_tr:
+        for x, y in dl_tr:
             x, y = x.to(DEVICE), y.to(DEVICE)
             opt.zero_grad(set_to_none=True)
             with torch.autocast(device_type="cuda", dtype=torch.float16, enabled=DEVICE == "cuda"):
@@ -212,44 +259,36 @@ def cmd_train(a):
             tl += loss.item()
         sched.step()
 
-        _, yv, pv = predict(model, dl_va)
+        yv, pv = predict(model, dl_va)                      # <- 2 valores, no 3
         auc = roc_auc_score(yv, pv)
         pv_c = np.clip(pv, 1e-7, 1 - 1e-7)
         vl = float(-np.mean(yv * np.log(pv_c) + (1 - yv) * np.log(1 - pv_c)))
-        hist.append(dict(epoch=ep + 1, train_loss=tl / len(dl_tr), val_loss=vl, val_auc=auc))
+        hist.append(dict(epoch=ep + 1, train_loss=tl / len(dl_tr), val_loss=vl, val_auc=float(auc)))
         print(hist[-1])
+
         if auc > best_auc:
             best_auc = auc
             torch.save(model.state_dict(), best_path)
 
-    pd.DataFrame(hist).to_csv(f"{a.out}/{a.tag}_curvas.csv", index=False)
-    plot_curves(pd.DataFrame(hist), f"{a.out}/{a.tag}_curvas.png")
+    h = pd.DataFrame(hist)
+    h.to_csv(f"{a.out}/{a.tag}_curvas.csv", index=False)
+    plot_curves(h, f"{a.out}/{a.tag}_curvas.png")
 
     # Evaluacion con el MEJOR modelo
     model.load_state_dict(torch.load(best_path, map_location=DEVICE))
-    _, yv, pv = predict(model, dl_va)
-    thr = youden_threshold(yv, pv)  # umbral elegido en validacion
+    yv, pv = predict(model, dl_va)
+    thr = youden_threshold(yv, pv)                          # umbral elegido en validacion
 
-    ids, yt, yp = predict(model, dl_te)
-    pd.DataFrame({"patientId": ids, "y_true": yt.astype(int), "y_prob": yp}) \
-        .to_csv(f"{a.out}/{a.tag}_test_preds.csv", index=False)  # columnas exactas
+    yt, yp = predict(model, dl_te)
+    pd.DataFrame({"patientId": ids_test, "y_true": yt.astype(int), "y_prob": yp}) \
+        .to_csv(f"{a.out}/{a.tag}_test_preds.csv", index=False)   # columnas exactas
 
-    metrics = dict(best_val_auc=best_auc, test_auc=float(roc_auc_score(yt, yp)),
-                   threshold_val_youden=thr, **sens_spec(yt, yp, thr))
-    json.dump(metrics, open(f"{a.out}/{a.tag}_metrics.json", "w"), indent=2)
+    metrics = {"best_val_auc": float(best_auc), "test_auc": float(roc_auc_score(yt, yp)),
+               "threshold_val_youden": thr, **sens_spec(yt, yp, thr)}
+    with open(f"{a.out}/{a.tag}_metrics.json", "w") as f:
+        json.dump(metrics, f, indent=2)
     print(metrics)
-    print(f"\nSube a Kaggle Dataset: {best_path}")
-
-
-def plot_curves(h, path):
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-    fig, ax = plt.subplots(1, 2, figsize=(10, 4))
-    ax[0].plot(h.epoch, h.train_loss, label="train"); ax[0].plot(h.epoch, h.val_loss, label="val")
-    ax[0].set_title("Loss"); ax[0].set_xlabel("epoch"); ax[0].legend()
-    ax[1].plot(h.epoch, h.val_auc); ax[1].set_title("Val AUC"); ax[1].set_xlabel("epoch")
-    plt.tight_layout(); plt.savefig(path, dpi=150); plt.close()
+    print("Modelo guardado (sube este .pth al Dataset privado):", best_path)
 
 
 # -------------------------------------------------------------------- gradcam
@@ -279,77 +318,98 @@ def cmd_gradcam(a):
     from pytorch_grad_cam.utils.model_targets import ClassifierOutputTarget
 
     seed_everything()
-    _, _, test_df = load_split_dfs(a)
+    X_test = np.load(a.test_npy, mmap_mode="r")
+    y_test = np.load(a.y_test_npy).reshape(-1)
+    ids_test = load_ids(a, len(X_test))
+    pos = {pid: i for i, pid in enumerate(ids_test)}
+    mode = detect_mode(X_test)
+
     ids = read_ids(a.ids_file)
-    sub = test_df[test_df.patientId.isin(ids)]
-    missing = set(ids) - set(sub.patientId)
+    missing = [p for p in ids if p not in pos]
     if missing:
-        print(f"AVISO: {len(missing)} patientId no estan en Test (revisa el split): {list(missing)[:5]}")
+        print(f"AVISO: {len(missing)} patientId no estan en Test: {missing[:5]}")
+    ids = [p for p in ids if p in pos]
 
     model = make_model(pretrained=False).to(DEVICE)
     model.load_state_dict(torch.load(f"{a.out}/{a.tag}_best.pth", map_location=DEVICE))
     model.eval()
 
-    # Capa objetivo. "last": salida del ultimo bloque (8x8). "prev": penultima etapa (16x16)
+    # "last": salida del ultimo bloque (8x8). "prev": penultima etapa (16x16)
     stage = model.layers[-1] if a.layer == "last" else model.layers[-2]
-    target_layers = [stage.blocks[-1]]
-    cam = GradCAM(model=model, target_layers=target_layers, reshape_transform=reshape_transform)
+    cam = GradCAM(model=model, target_layers=[stage.blocks[-1]], reshape_transform=reshape_transform)
 
     preds = None
     pp = f"{a.out}/{a.tag}_test_preds.csv"
     if os.path.exists(pp):
         preds = pd.read_csv(pp).set_index("patientId")
 
-    boxes = pd.read_csv(f"{a.root}/stage_2_train_labels.csv") if a.root else None
+    # Cajas reales (coordenadas en 1024x1024). Solo validas si las imagenes de
+    # Persona 1 son el resize completo de la radiografia (sin recortes).
+    boxes = pd.read_csv(a.boxes_csv) if a.boxes_csv and os.path.exists(a.boxes_csv) else None
+
     out_dir = f"{a.out}/gradcam_{a.tag}"
     os.makedirs(out_dir, exist_ok=True)
 
-    for _, r in sub.iterrows():
-        pil = Image.open(r["path"]).convert("RGB").resize((IMG, IMG))
+    for pid in ids:
+        i = pos[pid]
+        pil = array_to_pil(X_test[i], mode).resize((IMG, IMG), Image.BILINEAR)
         x = tf_eval(pil).unsqueeze(0).to(DEVICE)
-        g = cam(input_tensor=x, targets=[ClassifierOutputTarget(0)])[0]  # clase positiva
+        g = cam(input_tensor=x, targets=[ClassifierOutputTarget(0)])[0]    # clase positiva
         vis = show_cam_on_image(np.array(pil) / 255.0, g, use_rgb=True)
-        Image.fromarray(vis).save(f"{out_dir}/{r['patientId']}.png")
+        Image.fromarray(vis).save(f"{out_dir}/{pid}.png")
 
-        # Figura: original (+ cajas reales) | Grad-CAM
         fig, ax = plt.subplots(1, 2, figsize=(8, 4))
         ax[0].imshow(pil, cmap="gray"); ax[0].set_title("Original"); ax[0].axis("off")
         if boxes is not None:
-            b = boxes[(boxes.patientId == r["patientId"]) & (boxes.Target == 1)]
-            for _, bb in b.iterrows():
-                s = IMG / 1024
+            s = IMG / 1024
+            for _, bb in boxes[(boxes.patientId == pid) & (boxes.Target == 1)].iterrows():
                 ax[0].add_patch(plt.Rectangle((bb.x * s, bb.y * s), bb.width * s, bb.height * s,
                                               fill=False, edgecolor="lime", linewidth=2))
         ax[1].imshow(vis); ax[1].axis("off")
-        t = f"Swin V2 | y_true={int(r['label'])}"
-        if preds is not None and r["patientId"] in preds.index:
-            t += f" | p={preds.loc[r['patientId'], 'y_prob']:.2f}"
+        t = f"Swin V2 | y_true={int(y_test[i])}"
+        if preds is not None and pid in preds.index:
+            t += f" | p={preds.loc[pid, 'y_prob']:.2f}"
         ax[1].set_title(t)
         plt.tight_layout()
-        plt.savefig(f"{out_dir}/{r['patientId']}_fig.png", dpi=150)
+        plt.savefig(f"{out_dir}/{pid}_fig.png", dpi=150)
         plt.close()
 
-    print(f"Guardado en {out_dir} ({len(sub)} casos)")
+    print(f"Guardado en {out_dir} ({len(ids)} casos)")
 
 
 # ----------------------------------------------------------------------- main
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("cmd", choices=["prepare", "train", "gradcam"])
-    p.add_argument("--root", default="/kaggle/input/rsna-pneumonia-detection-challenge")
-    p.add_argument("--work", default="/kaggle/working", help="splits.csv y png256")
+    p.add_argument("cmd", choices=["train", "gradcam"])
+
+    # Arrays de Persona 1 (ajusta nombres/rutas a los reales)
+    p.add_argument("--train_npy", default="/kaggle/input/persona1/X_train_clahe.npy")
+    p.add_argument("--val_npy", default="/kaggle/input/persona1/X_val_clahe.npy")
+    p.add_argument("--test_npy", default="/kaggle/input/persona1/X_test_clahe.npy")
+    p.add_argument("--y_train_npy", default="/kaggle/input/persona1/y_train.npy")
+    p.add_argument("--y_val_npy", default="/kaggle/input/persona1/y_val.npy")
+    p.add_argument("--y_test_npy", default="/kaggle/input/persona1/y_test.npy")
+
+    # patientId de Test, MISMO orden que X_test_clahe.npy
+    p.add_argument("--test_csv", default="/kaggle/working/test.csv")
+    p.add_argument("--boxes_csv",
+                   default="/kaggle/input/rsna-pneumonia-detection-challenge/stage_2_train_labels.csv")
+
     p.add_argument("--out", default="/kaggle/working/resultados")
-    p.add_argument("--splits", default=None, help="splits.csv compartido ya existente")
     p.add_argument("--tag", default="swinv2_sin_gan")
-    p.add_argument("--gan_dir", default=None, help="carpeta con PNG sinteticos (solo train)")
+    p.add_argument("--synth_npy", "--gan_dir", dest="synth_npy", default=None,
+                   help="X_synth.npy con imagenes sinteticas de clase positiva (solo train)")
+
     p.add_argument("--epochs", type=int, default=15)
     p.add_argument("--lr", type=float, default=1e-4)
     p.add_argument("--bs", type=int, default=32)
-    p.add_argument("--pos_weight", type=float, default=None, help="p.ej. 3.3 si hay desbalance")
+    p.add_argument("--pos_weight", type=float, default=None)
+
     p.add_argument("--ids_file", default="ids_persona2.csv")
     p.add_argument("--layer", choices=["last", "prev"], default="last")
+
     a = p.parse_args()
-    {"prepare": cmd_prepare, "train": cmd_train, "gradcam": cmd_gradcam}[a.cmd](a)
+    {"train": cmd_train, "gradcam": cmd_gradcam}[a.cmd](a)
 
 
 if __name__ == "__main__":

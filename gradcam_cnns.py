@@ -110,6 +110,7 @@ def preparar_resnext(xb):
 # ===================== 3. CARGA DE MODELOS Y UMBRALES =====================
 def leer_umbral(nombre, variante, modelos_dir):
     """Umbral elegido en VALIDACION durante el entrenamiento (nunca en Test). Si no se encuentra, 0.5."""
+    ruta = ""
     try:
         if nombre == "cnn":
             ruta = f"{modelos_dir}/cnn_{variante}/metricas_test.json"
@@ -160,7 +161,7 @@ def predecir(modelo, preparar, X, lote=64):
     modelo.eval()
     salida = []
     for i in range(0, len(X), lote):
-        xb = torch.from_numpy(np.ascontiguousarray(X[i:i + lote])).to(DEVICE)
+        xb = torch.from_numpy(np.array(X[i:i + lote])).to(DEVICE)          # copia: el memmap es de solo lectura
         salida.append(torch.sigmoid(modelo(preparar(xb)).reshape(len(xb), -1)[:, 0]).cpu())
     return torch.cat(salida).numpy()
 
@@ -303,7 +304,7 @@ def main():
     resultados, todos = [], []
     for _, fila in casos.iterrows():
         idx = int(fila["idx_test"])
-        img = np.asarray(X[idx])
+        img = np.array(X[idx])                                              # copia en memoria (224x224 uint8)
         xb = torch.from_numpy(img[None]).to(DEVICE)                     # (1,H,W) uint8
         res = {}
         for nombre, m in modelos.items():
