@@ -1,51 +1,12 @@
 """
-////
-ejecutar para conseguir los arrays de etiquetas y guardarlos
-////
-import numpy as np
-import pandas as pd
-import os
-
-base = "/kaggle/working"
-
-# Leer los mismos CSV utilizados para generar las imágenes
-train = pd.read_csv(f"{base}/train_completo.csv")
-val = pd.read_csv(f"{base}/val.csv")
-test = pd.read_csv(f"{base}/test.csv")
-
-# Extraer las etiquetas conservando el orden de los CSV
-y_train = train["Target"].to_numpy(dtype=np.uint8)
-y_val = val["Target"].to_numpy(dtype=np.uint8)
-y_test = test["Target"].to_numpy(dtype=np.uint8)
-
-# Comprobar que coinciden los tamaños
-X_train = np.load(f"{base}/X_train_clahe.npy", mmap_mode="r")
-X_val = np.load(f"{base}/X_val_clahe.npy", mmap_mode="r")
-X_test = np.load(f"{base}/X_test_clahe.npy", mmap_mode="r")
-
-assert len(X_train) == len(y_train), "No coincide train"
-assert len(X_val) == len(y_val), "No coincide val"
-assert len(X_test) == len(y_test), "No coincide test"
-
-# Comprobar etiquetas
-for nombre, y in [
-    ("train", y_train),
-    ("val", y_val),
-    ("test", y_test)
-]:
-    assert set(np.unique(y)).issubset({0, 1})
-    print(nombre, "Total:", len(y),
-          "| Negativos:", (y == 0).sum(),
-          "| Positivos:", (y == 1).sum())
-
-# Guardar
-np.save(f"{base}/y_train.npy", y_train)
-np.save(f"{base}/y_val.npy", y_val)
-np.save(f"{base}/y_test.npy", y_test)
-
-print("\nETIQUETAS GUARDADAS CORRECTAMENTE")
+/////usando////
+!rm -rf ProyectoAnalisis
+!git config --global user.name luciaaa123
+!git config --global user.email lucia.coloma24@gmail.com
+!git clone https://github.com/paulaagaray05-rgb/ProyectoAnalisis.git
 
 ///ejecutar para entrenar el modelo Swin V2 sin GAN 
+
 !python /kaggle/working/ProyectoAnalisis/swinv2_rsna.py train \
     --tag swinv2_sin_gan \
     --train_npy /kaggle/working/X_train_clahe.npy \
@@ -57,6 +18,7 @@ print("\nETIQUETAS GUARDADAS CORRECTAMENTE")
     --test_csv /kaggle/working/test.csv
 
 ///ejecutar para entrenar el modelo Swin V2 con GAN
+
     !python /kaggle/working/ProyectoAnalisis/swinv2_rsna.py train \
     --tag swinv2_con_gan \
     --train_npy /kaggle/working/X_train_clahe.npy \
@@ -210,6 +172,20 @@ def plot_curves(h, path):
     ax[1].plot(h.epoch, h.val_auc); ax[1].set_title("Val AUC"); ax[1].set_xlabel("epoch")
     plt.tight_layout(); plt.savefig(path, dpi=150); plt.close()
 
+def generar_etiquetas(base="/kaggle/working"):
+    train = pd.read_csv(f"{base}/train_completo.csv")
+    val = pd.read_csv(f"{base}/val.csv")
+    test = pd.read_csv(f"{base}/test.csv")
+
+    y_train = train["Target"].to_numpy(dtype=np.uint8)
+    y_val = val["Target"].to_numpy(dtype=np.uint8)
+    y_test = test["Target"].to_numpy(dtype=np.uint8)
+
+    np.save(f"{base}/y_train.npy", y_train)
+    np.save(f"{base}/y_val.npy", y_val)
+    np.save(f"{base}/y_test.npy", y_test)
+
+    print("Etiquetas generadas")
 
 def cmd_train(a):
     seed_everything()
@@ -343,8 +319,7 @@ def cmd_gradcam(a):
     if os.path.exists(pp):
         preds = pd.read_csv(pp).set_index("patientId")
 
-    # Cajas reales (coordenadas en 1024x1024). Solo validas si las imagenes de
-    # Persona 1 son el resize completo de la radiografia (sin recortes).
+    # Cajas reales (coordenadas en 1024x1024). Solo validas si las imagenes son el resize completo de la radiografia (sin recortes).
     boxes = pd.read_csv(a.boxes_csv) if a.boxes_csv and os.path.exists(a.boxes_csv) else None
 
     out_dir = f"{a.out}/gradcam_{a.tag}"
