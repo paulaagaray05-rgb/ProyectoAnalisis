@@ -1,4 +1,3 @@
-%%writefile /kaggle/working/ProyectoAnalisis/gradcam_cnns.py
 """
 gradcam_cnns.py  -  Grad-CAM de la CNN propia (5 capas) y de ResNeXt-50 sobre los MISMOS casos de Test.
 
