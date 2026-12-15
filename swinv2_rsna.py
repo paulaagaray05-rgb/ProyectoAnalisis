@@ -182,20 +182,33 @@ def plot_curves(h, path):
     ax[1].plot(h.epoch, h.val_auc); ax[1].set_title("Val AUC"); ax[1].set_xlabel("epoch")
     plt.tight_layout(); plt.savefig(path, dpi=150); plt.close()
 
+
 def generar_etiquetas(base="/kaggle/working"):
-    train = pd.read_csv(f"{base}/train.csv")
+
+    # CSV correcto de entrenamiento (sin leakage)
+    train = pd.read_csv(
+        "/kaggle/working/ProyectoAnalisis/Resultados/splits_v1_sin_leakage/train_v1_sin_leakage.csv"
+    )
+
+    # Validación y test
     val = pd.read_csv(f"{base}/val.csv")
     test = pd.read_csv(f"{base}/test.csv")
 
+    # Generar etiquetas
     y_train = train["Target"].to_numpy(dtype=np.uint8)
     y_val = val["Target"].to_numpy(dtype=np.uint8)
     y_test = test["Target"].to_numpy(dtype=np.uint8)
 
+    # Guardar etiquetas
     np.save(f"{base}/y_train.npy", y_train)
     np.save(f"{base}/y_val.npy", y_val)
     np.save(f"{base}/y_test.npy", y_test)
 
-    print("Etiquetas generadas")
+    print("Etiquetas generadas correctamente")
+    print("TRAIN:", len(y_train))
+    print("VAL:", len(y_val))
+    print("TEST:", len(y_test))
+
 
 def cmd_train(a):
     seed_everything()
