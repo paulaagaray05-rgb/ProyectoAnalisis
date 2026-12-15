@@ -376,6 +376,7 @@ def cmd_gradcam(a):
 
     out_dir = f"{a.out}/gradcam_{a.tag}"
     os.makedirs(out_dir, exist_ok=True)
+    todos = []
 
     for pid in ids:
         i = pos[pid]
@@ -391,6 +392,7 @@ def cmd_gradcam(a):
             use_rgb=True,
             image_weight=0.5
         )
+        todos.append((pil, pid, vis))
 
         Image.fromarray(vis).save(f"{out_dir}/{pid}.png")
 
@@ -409,6 +411,31 @@ def cmd_gradcam(a):
         plt.tight_layout()
         plt.savefig(f"{out_dir}/{pid}_fig.png", dpi=150)
         plt.close()
+    # Figura resumen con todos los casos
+    n = len(todos)
+
+    if n > 0:
+        fig, axes = plt.subplots(n, 3, figsize=(11, 3.7 * n))
+        axes = np.atleast_2d(axes)
+
+        for fila_ax, (img, pid, vis) in zip(axes, todos):
+
+            fila_ax[0].imshow(img, cmap="gray")
+            fila_ax[0].set_title(f"Original | {pid}")
+            fila_ax[0].axis("off")
+
+            fila_ax[1].imshow(vis)
+            fila_ax[1].set_title("Grad-CAM")
+            fila_ax[1].axis("off")
+
+            fila_ax[2].imshow(img, cmap="gray")
+            fila_ax[2].imshow(vis, alpha=0.5)
+            fila_ax[2].set_title("Superposición")
+            fila_ax[2].axis("off")
+
+        plt.tight_layout()
+        plt.savefig(f"{out_dir}/gradcam_resumen.png", dpi=90)
+        plt.close(fig)
 
     print(f"Guardado en {out_dir} ({len(ids)} casos)")
 
