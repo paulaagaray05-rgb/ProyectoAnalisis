@@ -202,6 +202,9 @@ def cmd_train(a):
 
     
     
+    print("RUTA TRAIN:", a.train_npy)
+    print("RUTA ETIQUETAS:", a.y_train_npy)
+
     X_train = np.load(a.train_npy, mmap_mode="r")
     X_val = np.load(a.val_npy, mmap_mode="r")
     X_test = np.load(a.test_npy, mmap_mode="r")
@@ -210,6 +213,8 @@ def cmd_train(a):
     y_val = np.load(a.y_val_npy).reshape(-1)
     y_test = np.load(a.y_test_npy).reshape(-1)
 
+    print("IMÁGENES TRAIN:", len(X_train))
+    print("ETIQUETAS TRAIN:", len(y_train))
     print("\n--- DIMENSIONES ANTES DEL RECORTE ---")
     print("X_train:", len(X_train))
     print("y_train:", len(y_train))
