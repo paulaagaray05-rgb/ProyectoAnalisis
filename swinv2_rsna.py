@@ -297,13 +297,29 @@ def cmd_train(a):
 
 # -------------------------------------------------------------------- gradcam
 def reshape_transform(t):
-    # timm reciente: (B, H, W, C). Versiones antiguas: (B, L, C)
-    if t.dim() == 3:
+    # Salida de Swin V2: puede ser NHWC o NCHW
+    if t.dim() == 4:
+        if t.shape[1] < t.shape[-1]:
+            # NHWC -> NCHW
+            t = t.permute(0, 3, 1, 2)
+        # Si ya es NCHW, no hacemos nada
+
+    elif t.dim() == 3:
+        # B, L, C -> B, C, H, W
         B, L, C = t.shape
         s = int(L ** 0.5)
-        t = t.reshape(B, s, s, C)
-    return t.permute(0, 3, 1, 2)
 
+        if s * s != L:
+            raise ValueError(
+                f"No se puede convertir la salida {t.shape} en una cuadrícula cuadrada"
+            )
+
+        t = t.reshape(B, s, s, C).permute(0, 3, 1, 2)
+
+    else:
+        raise ValueError(f"Dimensiones no compatibles con Grad-CAM: {t.shape}")
+
+    return t.contiguous()
 
 def read_ids(path):
     if path.endswith(".csv"):
@@ -340,8 +356,16 @@ def cmd_gradcam(a):
 
     # "last": salida del ultimo bloque (8x8). "prev": penultima etapa (16x16)
     stage = model.layers[-1] if a.layer == "last" else model.layers[-2]
-    cam = GradCAM(model=model, target_layers=[stage.blocks[-1]], reshape_transform=reshape_transform)
 
+    target_layer = stage.blocks[-1].norm1
+
+    print("Capa seleccionada:", target_layer)
+
+    cam = GradCAM(
+    model=model,
+    target_layers=[target_layer],
+    reshape_transform=reshape_transform
+    )
     preds = None
     pp = f"{a.out}/{a.tag}_test_preds.csv"
     if os.path.exists(pp):
@@ -357,8 +381,17 @@ def cmd_gradcam(a):
         i = pos[pid]
         pil = array_to_pil(X_test[i], mode).resize((IMG, IMG), Image.BILINEAR)
         x = tf_eval(pil).unsqueeze(0).to(DEVICE)
-        g = cam(input_tensor=x, targets=[ClassifierOutputTarget(0)])[0]    # clase positiva
-        vis = show_cam_on_image(np.array(pil) / 255.0, g, use_rgb=True)
+        g = cam(input_tensor=x, targets=[ClassifierOutputTarget(0)])[0]
+
+        img = np.asarray(pil.convert("RGB"), dtype=np.float32) / 255.0
+
+        vis = show_cam_on_image(
+            img,
+            g,
+            use_rgb=True,
+            image_weight=0.5
+        )
+
         Image.fromarray(vis).save(f"{out_dir}/{pid}.png")
 
         fig, ax = plt.subplots(1, 2, figsize=(8, 4))
