@@ -183,7 +183,7 @@ def plot_curves(h, path):
     plt.tight_layout(); plt.savefig(path, dpi=150); plt.close()
 
 def generar_etiquetas(base="/kaggle/working"):
-    train = pd.read_csv(f"{base}/train_completo.csv")
+    train = pd.read_csv(f"{base}/train.csv")
     val = pd.read_csv(f"{base}/val.csv")
     test = pd.read_csv(f"{base}/test.csv")
 
@@ -233,8 +233,6 @@ def cmd_train(a):
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=0.05)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, a.epochs)
     scaler = torch.amp.GradScaler("cuda", enabled=DEVICE == "cuda")
-    pw = torch.tensor(a.pos_weight, device=DEVICE) if a.pos_weight else None
-    crit = nn.BCEWithLogitsLoss(pos_weight=pw)
     pw = torch.tensor(a.pos_weight, device=DEVICE) if a.pos_weight else None
     crit = nn.BCEWithLogitsLoss(pos_weight=pw)
 
@@ -472,8 +470,11 @@ def main():
     p.add_argument("--layer", choices=["last", "prev"], default="last")
 
     a = p.parse_args()
-    {"train": cmd_train, "gradcam": cmd_gradcam}[a.cmd](a)
 
+    if a.cmd == "train":
+        generar_etiquetas()
+
+    {"train": cmd_train, "gradcam": cmd_gradcam}[a.cmd](a)
 
 if __name__ == "__main__":
     main()
