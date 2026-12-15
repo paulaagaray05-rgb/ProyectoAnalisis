@@ -200,11 +200,27 @@ def generar_etiquetas(base="/kaggle/working"):
 def cmd_train(a):
     seed_everything()
 
-    # mmap: no carga todo en RAM
+    
     X_train = np.load(a.train_npy, mmap_mode="r")
     X_val = np.load(a.val_npy, mmap_mode="r")
     X_test = np.load(a.test_npy, mmap_mode="r")
-    y_train, y_val, y_test = (np.load(p).reshape(-1) for p in (a.y_train_npy, a.y_val_npy, a.y_test_npy))
+
+    y_train = np.load(a.y_train_npy).reshape(-1)
+    y_val = np.load(a.y_val_npy).reshape(-1)
+    y_test = np.load(a.y_test_npy).reshape(-1)
+
+    # Corregir una imagen sobrante al final de Train
+    if len(X_train) == len(y_train) + 1:
+        X_train = X_train[:len(y_train)]
+
+    # Comprobar dimensiones
+    assert len(X_train) == len(y_train)
+    assert len(X_val) == len(y_val)
+    assert len(X_test) == len(y_test)
+
+    print("Train:", len(X_train), len(y_train))
+    print("Val:", len(X_val), len(y_val))
+    print("Test:", len(X_test), len(y_test))
 
     print("Train:", X_train.shape, "Val:", X_val.shape, "Test:", X_test.shape)
     ids_test = load_ids(a, len(X_test))
@@ -443,13 +459,13 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("cmd", choices=["train", "gradcam"])
 
-    # Arrays de Persona 1 (ajusta nombres/rutas a los reales)
-    p.add_argument("--train_npy", default="/kaggle/input/persona1/X_train_clahe.npy")
-    p.add_argument("--val_npy", default="/kaggle/input/persona1/X_val_clahe.npy")
-    p.add_argument("--test_npy", default="/kaggle/input/persona1/X_test_clahe.npy")
-    p.add_argument("--y_train_npy", default="/kaggle/input/persona1/y_train.npy")
-    p.add_argument("--y_val_npy", default="/kaggle/input/persona1/y_val.npy")
-    p.add_argument("--y_test_npy", default="/kaggle/input/persona1/y_test.npy")
+    
+    p.add_argument("--train_npy", default="/kaggle/working/X_train_clahe.npy")
+    p.add_argument("--val_npy", default="/kaggle/working/X_val_clahe.npy")
+    p.add_argument("--test_npy", default="/kaggle/working/X_test_clahe.npy")
+    p.add_argument("--y_train_npy", default="/kaggle/working/y_train.npy")
+    p.add_argument("--y_val_npy", default="/kaggle/working/y_val.npy")
+    p.add_argument("--y_test_npy", default="/kaggle/working/y_test.npy")
 
     # patientId de Test, MISMO orden que X_test_clahe.npy
     p.add_argument("--test_csv", default="/kaggle/working/test.csv")
