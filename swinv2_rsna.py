@@ -62,11 +62,18 @@ def worker_init(worker_id):
     random.seed(SEED + worker_id)
 
 
-# T.Resize garantiza 256x256 aunque los arrays de Persona 1 tengan otro tamano
-tf_train = T.Compose([T.Resize((IMG, IMG)), T.RandomHorizontalFlip(),
-                      T.RandomRotation(5), T.ToTensor(), T.Normalize(MEAN, STD)])
-tf_eval = T.Compose([T.Resize((IMG, IMG)), T.ToTensor(), T.Normalize(MEAN, STD)])
+# Transformaciones sin rotaciones ni volteos
+tf_train = T.Compose([
+    T.Resize((IMG, IMG)),
+    T.ToTensor(),
+    T.Normalize(MEAN, STD)
+])
 
+tf_eval = T.Compose([
+    T.Resize((IMG, IMG)),
+    T.ToTensor(),
+    T.Normalize(MEAN, STD)
+])
 
 def detect_mode(X):
     """Detecta UNA vez el rango de valores del array (no por imagen)."""
