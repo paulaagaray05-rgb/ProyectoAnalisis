@@ -196,30 +196,29 @@ def generar_etiquetas(base="/kaggle/working"):
     import numpy as np
     import pandas as pd
 
+    # Leer los CSV correctos
     train = pd.read_csv(f"{base}/train_completo.csv")
     val = pd.read_csv(f"{base}/val.csv")
     test = pd.read_csv(f"{base}/test.csv")
 
+    # Obtener etiquetas
     y_train = train["Target"].to_numpy(dtype=np.uint8)
     y_val = val["Target"].to_numpy(dtype=np.uint8)
     y_test = test["Target"].to_numpy(dtype=np.uint8)
 
-    # Comprobar que imágenes y etiquetas coinciden
-    comprobaciones = [
-        ("TRAIN", "X_train_clahe.npy", y_train),
-        ("VAL", "X_val_clahe.npy", y_val),
-        ("TEST", "X_test_clahe.npy", y_test)
-    ]
+    # Comprobar dimensiones
+    X_train = np.load(f"{base}/X_train_clahe.npy", mmap_mode="r")
+    X_val = np.load(f"{base}/X_val_clahe.npy", mmap_mode="r")
+    X_test = np.load(f"{base}/X_test_clahe.npy", mmap_mode="r")
 
-    for nombre, archivo, etiquetas in comprobaciones:
-        X = np.load(f"{base}/{archivo}", mmap_mode="r")
+    print("IMÁGENES TRAIN:", len(X_train))
+    print("ETIQUETAS TRAIN:", len(y_train))
 
-        if len(X) != len(etiquetas):
-            raise ValueError(
-                f"{nombre}: {len(X)} imágenes y "
-                f"{len(etiquetas)} etiquetas. No coinciden."
-            )
+    assert len(X_train) == len(y_train), "Error: TRAIN no coincide"
+    assert len(X_val) == len(y_val), "Error: VAL no coincide"
+    assert len(X_test) == len(y_test), "Error: TEST no coincide"
 
+    # Guardar etiquetas
     np.save(f"{base}/y_train.npy", y_train)
     np.save(f"{base}/y_val.npy", y_val)
     np.save(f"{base}/y_test.npy", y_test)
@@ -228,8 +227,6 @@ def generar_etiquetas(base="/kaggle/working"):
     print("TRAIN:", len(y_train))
     print("VAL:", len(y_val))
     print("TEST:", len(y_test))
-
-    return y_train, y_val, y_test
 def cmd_train(a):
     seed_everything()
 
