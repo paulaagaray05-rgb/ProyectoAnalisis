@@ -412,8 +412,6 @@ def cmd_gradcam(a):
 
     print("Capa seleccionada:", target_layer)
 
-    print("Capa seleccionada:", target_layer)
-
     cam = GradCAM(
     model=model,
     target_layers=[target_layer],
