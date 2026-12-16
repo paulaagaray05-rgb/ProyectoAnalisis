@@ -192,19 +192,34 @@ def plot_curves(h, path):
 
 def generar_etiquetas(base="/kaggle/working"):
 
-    # CSV correcto de entrenamiento (sin leakage)
-    train = pd.read_csv(f"{base}/train.csv" )
+    import os
+    import numpy as np
+    import pandas as pd
 
-    # Validación y test
+    train = pd.read_csv(f"{base}/train_completo.csv")
     val = pd.read_csv(f"{base}/val.csv")
     test = pd.read_csv(f"{base}/test.csv")
 
-    # Generar etiquetas
     y_train = train["Target"].to_numpy(dtype=np.uint8)
     y_val = val["Target"].to_numpy(dtype=np.uint8)
     y_test = test["Target"].to_numpy(dtype=np.uint8)
 
-    # Guardar etiquetas
+    # Comprobar que imágenes y etiquetas coinciden
+    comprobaciones = [
+        ("TRAIN", "X_train_clahe.npy", y_train),
+        ("VAL", "X_val_clahe.npy", y_val),
+        ("TEST", "X_test_clahe.npy", y_test)
+    ]
+
+    for nombre, archivo, etiquetas in comprobaciones:
+        X = np.load(f"{base}/{archivo}", mmap_mode="r")
+
+        if len(X) != len(etiquetas):
+            raise ValueError(
+                f"{nombre}: {len(X)} imágenes y "
+                f"{len(etiquetas)} etiquetas. No coinciden."
+            )
+
     np.save(f"{base}/y_train.npy", y_train)
     np.save(f"{base}/y_val.npy", y_val)
     np.save(f"{base}/y_test.npy", y_test)
@@ -214,7 +229,7 @@ def generar_etiquetas(base="/kaggle/working"):
     print("VAL:", len(y_val))
     print("TEST:", len(y_test))
 
-
+    return y_train, y_val, y_test
 def cmd_train(a):
     seed_everything()
 
@@ -237,9 +252,6 @@ def cmd_train(a):
     print("X_train:", len(X_train))
     print("y_train:", len(y_train))
 
-    if len(X_train) == len(y_train) + 1:
-        X_train = X_train[:len(y_train)]
-        print("Se ha eliminado una imagen sobrante.")
 
     print("\n--- DIMENSIONES DESPUÉS DEL RECORTE ---")
     print("X_train:", len(X_train))
