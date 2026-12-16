@@ -398,10 +398,19 @@ def cmd_gradcam(a):
     model.load_state_dict(torch.load(f"{a.out}/{a.tag}_best.pth", map_location=DEVICE))
     model.eval()
 
-    # "last": salida del ultimo bloque (8x8). "prev": penultima etapa (16x16)
-    stage = model.layers[-1] if a.layer == "last" else model.layers[-2]
+    # Selección de la etapa de Swin V2
+    if a.layer == "early":
+        stage = model.layers[0]       # Aproximadamente 64x64
+
+    elif a.layer == "prev":
+        stage = model.layers[-2]      # Aproximadamente 16x16
+
+    else:
+        stage = model.layers[-1]      # Aproximadamente 8x8
 
     target_layer = stage.blocks[-1].norm1
+
+    print("Capa seleccionada:", target_layer)
 
     print("Capa seleccionada:", target_layer)
 
@@ -426,15 +435,49 @@ def cmd_gradcam(a):
         i = pos[pid]
         pil = array_to_pil(X_test[i], mode).resize((IMG, IMG), Image.BILINEAR)
         x = tf_eval(pil).unsqueeze(0).to(DEVICE)
-        g = cam(input_tensor=x, targets=[ClassifierOutputTarget(0)])[0]
+        g = cam(
+            input_tensor=x,
+            targets=[ClassifierOutputTarget(0)]
+        )[0]
 
-        img = np.asarray(pil.convert("RGB"), dtype=np.float32) / 255.0
+        # Evitar valores no válidos
+        g = np.nan_to_num(g, nan=0.0)
+        g = np.clip(g, 0, 1)
 
+        # Mejorar el contraste visual del mapa
+        p_low = np.percentile(g, 5)
+        p_high = np.percentile(g, 99)
+
+        if p_high > p_low:
+            g_vis = np.clip(
+                (g - p_low) / (p_high - p_low),
+                0,
+                1
+            )
+            
+        else:
+            g_vis = g.copy()
+
+        # Guardar el mapa de calor sin radiografía
+        plt.imsave(
+            f"{out_dir}/{pid}_heatmap.png",
+            g_vis,
+            cmap="jet",
+            vmin=0,
+            vmax=1
+        )
+        # Radiografía original
+        img = np.asarray(
+            pil.convert("RGB"),
+            dtype=np.float32
+        ) / 255.0
+
+        # Superposición
         vis = show_cam_on_image(
             img,
-            g,
+            g_vis,
             use_rgb=True,
-            image_weight=0.5
+            image_weight=0.70
         )
         todos.append((pil, pid, vis))
 
@@ -513,7 +556,11 @@ def main():
     p.add_argument("--pos_weight", type=float, default=None)
 
     p.add_argument("--ids_file", default="casos_gradcam.csv")
-    p.add_argument("--layer", choices=["last", "prev"], default="last")
+    p.add_argument(
+    "--layer",
+    choices=["last", "prev", "early"],
+    default="early"
+)
 
     a = p.parse_args()
 
