@@ -193,9 +193,7 @@ def plot_curves(h, path):
 def generar_etiquetas(base="/kaggle/working"):
 
     # CSV correcto de entrenamiento (sin leakage)
-    train = pd.read_csv(
-        "/kaggle/working/ProyectoAnalisis/Resultados/splits_v1_sin_leakage/train_v1_sin_leakage.csv"
-    )
+    train = pd.read_csv(f"{base}/train.csv" )
 
     # Validación y test
     val = pd.read_csv(f"{base}/val.csv")
